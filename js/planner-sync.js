@@ -33,5 +33,5 @@ export const sync = startCloudSync({
   // timebudget:ui (open tab, chart series) stays per-device on purpose
   summary: plannerSummary,
   onRemoteChange: () => (window.plannerReload ? window.plannerReload() : location.reload()),
-  pill: { bg: "#ffab2e", fg: "#1a1204" },
+  pill: { bg: "#3B82F6" },
 });

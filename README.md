@@ -11,8 +11,11 @@ unallocated    = discretionary − allocated      (negative ⇒ over-allocated)
 
 ## Features
 
-- **Overview** – the headline number is the hours still available. It also shows KPIs (total, fixed, discretionary, allocated, unallocated, over-allocated) and a breakdown bar of the 168 hours plus a second bar for how discretionary time is split. A constraint check says exactly where you're over-allocated: fixed > 168, flexible > discretionary, overlapping blocks, or a day with more than 24 h. It also has computed insights and target progress.
-- **Schedule** – a Monday–Sunday calendar (an agenda list on phones) that sizes itself to fit your screen, with a Day (06–24) / 24 h toggle, a live “now” line, and the selected day’s free time and to-do list (the same tasks as `tasks.html`) in a side panel on laptop and monitor screens, with a count of open tasks under each day. Activities have a name, category, day(s), start and end time, and a fixed/flexible classification. By default an activity uses its category's type, but you can override it per activity. Blocks can cross midnight, and overlapping blocks are flagged.
+- **Layout** – a dark glass look shared with the Semester Budget app and the daily task list. A sidebar holds the sections and a month calendar (tap any date to jump to it; a dot marks days with open tasks). On phones the sidebar becomes a floating bar at the bottom.
+- **Overview** – opens on the selected day: cards for the day's focus (its first open tasks), available time, tasks due and how much of the week is planned, then the day's schedule (or a 7-day glance with the Day/Week switch), Quick Stats, Top Priorities (the day's to-do list) and Notes. Below that is the week view: the headline number is the hours still available. It also shows KPIs (total, fixed, discretionary, allocated, unallocated, over-allocated) and a breakdown bar of the 168 hours plus a second bar for how discretionary time is split. A constraint check says exactly where you're over-allocated: fixed > 168, flexible > discretionary, overlapping blocks, or a day with more than 24 h. It also has computed insights and target progress.
+- **Schedule** – a **Week** view (Monday–Sunday; an agenda list on phones) and a **Day** view (one wide column, like the Overview). Both size themselves to fit your screen, with a live “now” line, and the selected day’s free time, to-do list (the same tasks as `tasks.html`) and notes in a side panel.
+- **Sleep stays out of the way** – by default the grid starts at your first waking block (usually breakfast) and ends at your last one, so a full week fits on one screen. Sleep is still recorded and counted: each day shows a ☾ chip with that night's hours (tap it to edit), and **Show sleep** brings back the full 24 hours.
+- **Notes** – a note per day, saved as you type and synced with your task lists. Activities have a name, category, day(s), start and end time, and a fixed/flexible classification. By default an activity uses its category's type, but you can override it per activity. Blocks can cross midnight, and overlapping blocks are flagged.
 - **Budget & Targets** – categories with an optional minimum, target and maximum. Hours = calendar blocks + *unscheduled hours*, so you can budget something like "Meals 14 h" without drawing every meal.
 - **Scenarios** – copies of the base week (Exam Week, Tournament Week…) that you can change without touching the base week. A side-by-side table shows the differences, and you can type new hours straight into it.
 - **What-If** – deterministic questions such as "add 5 h of study" or "set work to 10 h". It shows whether the change fits, and if it doesn't, which flexible categories would have to shrink (taking from the most slack above each minimum first).
@@ -21,7 +24,7 @@ unallocated    = discretionary − allocated      (negative ⇒ over-allocated)
 
 ## Google Calendar on the schedule
 
-The Schedule tab can show your Google Calendar events as read-only blue, hatched blocks (an agenda row on phones, a count badge in the day header for all-day events). Clicking one opens that day in Google Calendar. The planner never changes your calendar, and calendar events don't count toward the 168-hour budget. Times are shown in Central time (`America/Chicago`).
+The Schedule tab can show your Google Calendar events as read-only teal, hatched blocks (an agenda row on phones, a count badge in the day header for all-day events). Clicking one opens that day in Google Calendar. The planner never changes your calendar, and calendar events don't count toward the 168-hour budget. Times are shown in Central time (`America/Chicago`).
 
 ### Connect with the Apps Script bridge (recommended)
 
@@ -74,7 +77,7 @@ npm test           # node --test, no dependencies
 |---|---|
 | `js/engine.js` | Pure calculation engine (integer minutes internally, so decimal hours don't drift). Runs in the browser and in Node. |
 | `js/app.js` | UI: state, rendering, dialogs, events |
-| `css/styles.css` | Dark dashboard theme (design tokens, type scale) and responsive layout |
+| `css/styles.css` | Dark glass theme (design tokens, type scale), sidebar and responsive layout |
 | `index.html` | App shell |
 | `js/cloud-sync.js` | Shared Firebase sync module (Google sign-in, live Firestore sync, cross-app reads) |
 | `js/planner-sync.js` | Planner's sync config + weekly summary published for other apps |
