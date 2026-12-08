@@ -90,3 +90,29 @@ test('fall-back DST day: wall-clock times stay right', () => {
     const w = G.toWeek([timed('Game', '2026-11-01T21:00:00Z', '2026-11-01T23:00:00Z')], '2026-10-26', TZ);
     assert.deepEqual([w.timed[0].day, w.timed[0].start, w.timed[0].end], [6, 15 * 60, 17 * 60]);
 });
+
+test('recognises Apps Script web-app URLs only', () => {
+    assert.equal(G.bridgeUrlOk('https://script.google.com/macros/s/AKfycbx1234567890abcdefghijKLMNOP/exec'), true);
+    assert.equal(G.bridgeUrlOk('https://script.google.com/a/macros/millsaps.edu/s/AKfycbx1234567890abcdefghij/exec'), true);
+    assert.equal(G.bridgeUrlOk('  https://script.google.com/macros/s/AKfycbx1234567890abcdefghijKLMNOP/exec  '), true);
+    assert.equal(G.bridgeUrlOk('https://script.google.com/macros/s/AKfycbx1234567890abcdefghijKLMNOP/dev'), false);
+    assert.equal(G.bridgeUrlOk('http://script.google.com/macros/s/AKfycbx1234567890abcdefghijKLMNOP/exec'), false);
+    assert.equal(G.bridgeUrlOk('https://evil.example/macros/s/AKfycbx1234567890abcdefghijKLMNOP/exec'), false);
+    assert.equal(G.bridgeUrlOk(''), false);
+});
+
+test('bridge items (same shape as the API, with a day-view link) convert like API events', () => {
+    const items = [
+        { id: 'cal/a/1', status: 'confirmed', summary: 'Econometrics', htmlLink: 'https://www.google.com/calendar/r/day/2026/11/17',
+          start: { dateTime: '2026-11-17T16:00:00.000Z' }, end: { dateTime: '2026-11-17T17:15:00.000Z' } },
+        { id: 'cal/b/2', status: 'confirmed', summary: 'Finals week', start: { date: '2026-11-18' }, end: { date: '2026-11-20' } },
+        { id: 'cal/c/3', status: 'confirmed', summary: 'Declined', start: { dateTime: '2026-11-17T18:00:00Z' }, end: { dateTime: '2026-11-17T19:00:00Z' },
+          attendees: [{ self: true, responseStatus: 'declined' }] },
+    ];
+    const w = G.toWeek(items, WEEK, TZ);
+    assert.equal(w.timed.length, 1);
+    assert.equal(w.timed[0].day, 1);
+    assert.equal(w.timed[0].start, 10 * 60);
+    assert.equal(w.timed[0].link, 'https://www.google.com/calendar/r/day/2026/11/17');
+    assert.deepEqual(w.allDay.map(d => d.length), [0, 0, 1, 1, 0, 0, 0]);
+});

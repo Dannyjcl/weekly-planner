@@ -5,7 +5,17 @@
  * schedule, so anything added to Google Calendar (by you or by an assistant)
  * also appears here. The planner never writes to Google Calendar.
  *
- * How access works
+ * Two ways to connect; the bridge wins when both are set:
+ *
+ * 1. Apps Script bridge (default, works on phones)
+ *   - apps-script/Code.gs runs in your own Google account and returns a week of
+ *     events as JSON. The planner stores its web-app URL + key under
+ *     'gcal:bridge', which cloud-sync mirrors to your owner-only Firestore doc,
+ *     so you connect once and every signed-in device has it.
+ *   - No Google popup and no tokens that expire. The last weeks fetched are
+ *     cached on the device ('gcal:cache') so they still show offline.
+ *
+ * 2. OAuth popup (older option, needs a client ID in js/gcal-config.js)
  *   - Google Identity Services (GIS) asks you, in a Google popup, to let this
  *     site *view* your calendar events (scope: calendar.events.readonly).
  *   - Google returns a short-lived access token (about 1 hour). It is kept only
@@ -31,6 +41,9 @@
     const CONNECTED_KEY = 'gcal:connected';   // localStorage, this device only (not a cloud-synced key)
     const TOKEN_KEY = 'gcal:token';           // sessionStorage, this tab only
     const STALE_MS = 5 * 60 * 1000;           // re-fetch a week after 5 minutes
+    const BRIDGE_KEY = 'gcal:bridge';         // localStorage, synced by cloud-sync: { url, key }
+    const CACHE_KEY = 'gcal:cache';           // localStorage, this device only: { weekKey: { items, at } }
+    const CACHE_WEEKS = 8;
 
     /* ── Pure helpers ──────────────────────────────────────── */
 
@@ -128,7 +141,12 @@
         return { timed, allDay };
     }
 
-    const pure = { SCOPE, zonedMidnight, weekBounds, addDays, toWeek, partsIn };
+    /** Is this an Apps Script web-app URL (…/macros/s/<id>/exec)? */
+    function bridgeUrlOk(url) {
+        return /^https:\/\/script\.google\.com\/(a\/macros\/[\w.-]+|macros)\/s\/[\w-]{20,}\/exec$/.test(String(url || '').trim());
+    }
+
+    const pure = { SCOPE, BRIDGE_KEY, zonedMidnight, weekBounds, addDays, toWeek, partsIn, bridgeUrlOk };
     if (!win) return pure;
 
     /* ── Browser part ──────────────────────────────────────── */
@@ -144,6 +162,80 @@
 
     const lsGet = k => { try { return win.localStorage.getItem(k); } catch (e) { return null; } };
     const lsSet = (k, v) => { try { if (v === null) win.localStorage.removeItem(k); else win.localStorage.setItem(k, v); } catch (e) { /* ignore */ } };
+
+    // Read fresh each time: another device may have connected or disconnected (cloud-sync).
+    function getBridge() {
+        try {
+            const b = JSON.parse(lsGet(BRIDGE_KEY));
+            if (b && bridgeUrlOk(b.url) && typeof b.key === 'string' && b.key) return b;
+        } catch (e) { /* ignore */ }
+        return null;
+    }
+    let lastBridge = '';
+    function bridgeChanged() {           // drop fetched weeks when the bridge was swapped elsewhere
+        const now = lsGet(BRIDGE_KEY) || '';
+        if (now !== lastBridge) { lastBridge = now; Object.keys(weeks).forEach(k => delete weeks[k]); }
+    }
+    function readCache() { try { return JSON.parse(lsGet(CACHE_KEY)) || {}; } catch (e) { return {}; } }
+    function writeCache(weekKey, items) {
+        const c = readCache();
+        c[weekKey] = { items, at: Date.now() };
+        Object.keys(c).sort((a, b) => c[b].at - c[a].at).slice(CACHE_WEEKS).forEach(k => delete c[k]);
+        lsSet(CACHE_KEY, JSON.stringify(c));
+    }
+    function saveSynced() { if (win.CloudSync && win.CloudSync.save) { try { win.CloudSync.save(); } catch (e) { /* ignore */ } } }
+
+    /** Save the Apps Script URL + key (synced to your other devices). Returns '' or an error message. */
+    async function setBridge(url, key) {
+        url = String(url || '').trim(); key = String(key || '').trim();
+        if (!bridgeUrlOk(url)) return 'That isn’t an Apps Script web-app URL. It should start with https://script.google.com/ and end in /exec.';
+        if (!key) return 'Paste the key you set in the script.';
+        // Try it before saving, so a typo shows up here and not as an empty calendar.
+        let body;
+        try {
+            const res = await win.fetch(url + '?' + new URLSearchParams({ key, from: String(Date.now()), to: String(Date.now() + 864e5), tz: cfg.timeZone }));
+            body = await res.json();
+        } catch (e) {
+            return 'Couldn’t reach the script. Check the deployment is set to “Who has access: Anyone”, then try again.';
+        }
+        if (body && body.error) return body.message || 'The script returned an error.';
+        if (!body || !Array.isArray(body.items)) return 'The script answered, but not with calendar events. Is it the TimeBudget script?';
+        lsSet(BRIDGE_KEY, JSON.stringify({ url, key }));
+        bridgeChanged();
+        error = '';
+        saveSynced();
+        emit();
+        return '';
+    }
+
+    function clearBridge() {
+        lsSet(BRIDGE_KEY, null);
+        lsSet(CACHE_KEY, null);
+        bridgeChanged();
+        saveSynced();
+        emit();
+    }
+
+    async function fetchWeekBridge(weekKey, b) {
+        const w = weeks[weekKey] || (weeks[weekKey] = {});
+        w.loading = true; w.error = ''; w.offline = false;
+        const bounds = weekBounds(weekKey, cfg.timeZone);
+        try {
+            const res = await win.fetch(b.url + '?' + new URLSearchParams({ key: b.key, from: String(bounds[0]), to: String(bounds[7]), tz: cfg.timeZone }));
+            const body = await res.json();
+            if (body && body.error) throw Object.assign(new Error(body.message || 'The calendar script returned an error.'), { fatal: true });
+            if (!body || !Array.isArray(body.items)) throw new Error('Unexpected answer from the calendar script.');
+            w.data = toWeek(body.items, weekKey, cfg.timeZone);
+            writeCache(weekKey, body.items);
+        } catch (e) {
+            const cached = !e.fatal && readCache()[weekKey];
+            if (cached) { w.data = toWeek(cached.items, weekKey, cfg.timeZone); w.offline = cached.at; }
+            else w.error = e && e.message && e.fatal ? e.message : 'Couldn’t reach Google Calendar. Check your connection.';
+        }
+        w.at = Date.now();
+        w.loading = false;
+        emit();
+    }
 
     function getToken() {
         try {
@@ -272,14 +364,24 @@
 
     /** Events for a week if we have them; starts a fetch when needed. */
     function forWeek(weekKey) {
-        if (!configured || !getToken()) return null;
-        const w = weeks[weekKey];
-        if (!w || (!w.loading && Date.now() - (w.at || 0) > STALE_MS)) fetchWeek(weekKey);
+        bridgeChanged();
+        const b = getBridge();
+        if (!b && (!configured || !getToken())) return null;
+        let w = weeks[weekKey];
+        if (!w && b) {                   // show the cached copy straight away while it refreshes
+            const cached = readCache()[weekKey];
+            if (cached) w = weeks[weekKey] = { data: toWeek(cached.items, weekKey, cfg.timeZone), at: 0 };
+        }
+        if (!w || (!w.loading && Date.now() - (w.at || 0) > STALE_MS)) {
+            if (b) fetchWeekBridge(weekKey, b); else fetchWeek(weekKey);
+            w = weeks[weekKey];
+        }
         return w && w.data ? w.data : null;
     }
 
     function refresh(weekKey) {
         if (weeks[weekKey] && weeks[weekKey].loading) return;
+        if (getBridge()) { weeks[weekKey] = Object.assign(weeks[weekKey] || {}, { at: 0 }); forWeek(weekKey); emit(); return; }
         delete weeks[weekKey];
         forWeek(weekKey);
         emit();
@@ -287,7 +389,7 @@
 
     /**
      * What the toolbar should show:
-     *   off       not set up (no client ID): show nothing
+     *   setup     nothing connected yet: offer "Connect Google Calendar" (Apps Script bridge)
      *   connect   never connected on this device
      *   reload    connected before, token expired: one tap to reload
      *   busy      waiting for Google
@@ -296,22 +398,35 @@
      *   error     last attempt failed ({ message })
      */
     function status(weekKey) {
-        if (!configured) return { state: 'off' };
+        bridgeChanged();
+        if (getBridge()) {
+            const w = weeks[weekKey];
+            if (w && w.error && !w.data) return { state: 'error', message: w.error, mode: 'bridge' };
+            if (!w || !w.data) return { state: 'loading', mode: 'bridge' };
+            return { state: w.loading ? 'loading' : 'ok', count: countOf(w.data), offline: w.offline || 0, mode: 'bridge' };
+        }
+        if (!configured) return { state: 'setup' };
         if (busy) return { state: 'busy' };
         if (!getToken()) return { state: lsGet(CONNECTED_KEY) ? 'reload' : 'connect', message: error };
         const w = weeks[weekKey];
         if (w && w.error) return { state: 'error', message: w.error };
         if (!w || !w.data) return { state: 'loading' };
-        const n = w.data.timed.filter(p => !p.cont).length + new Set([].concat(...w.data.allDay).map(a => a.id)).size;
-        return { state: w.loading ? 'loading' : 'ok', count: n };
+        return { state: w.loading ? 'loading' : 'ok', count: countOf(w.data) };
+    }
+    function countOf(data) {
+        return data.timed.filter(p => !p.cont).length + new Set([].concat(...data.allDay).map(a => a.id)).size;
     }
 
     // Preload Google's script so the first tap can open the popup straight away.
     if (configured) loadGis().catch(() => {});
 
-    return Object.assign({}, pure, {
-        configured, timeZone: cfg.timeZone,
-        connect, disconnect, refresh, forWeek, status,
+    const api = Object.assign({}, pure, {
+        timeZone: cfg.timeZone,
+        connect, disconnect, refresh, forWeek, status, setBridge, clearBridge,
+        bridge: () => { const b = getBridge(); return b ? { url: b.url } : null; },   // never hands out the key
         onChange: fn => { listeners.add(fn); return () => listeners.delete(fn); },
     });
+    // True when either connection is set up (shows the calendar key in the legend).
+    Object.defineProperty(api, 'configured', { enumerable: true, get: () => configured || !!getBridge() });
+    return api;
 });
