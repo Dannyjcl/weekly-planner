@@ -297,6 +297,7 @@
         renderHeader();
         renderBanner();
         document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === ui.tab));
+        document.documentElement.dataset.tab = ui.tab;   // Schedule on laptops/monitors: fixed-height, the page itself doesn't scroll
         document.querySelectorAll('.view').forEach(v => {
             const on = v.id === 'view-' + ui.tab;
             v.classList.toggle('active', on);
@@ -714,12 +715,18 @@
             }
         }
         // Phones keep a floating nav bar at the bottom; leave room for it.
-        const reserve = window.innerWidth <= 760 ? 104 : 20;
+        const reserve = window.innerWidth <= 760 ? 104 : fixedSchedule() ? 14 : 20;
         const belowToolbar = calTop !== null ? window.innerHeight - calTop - reserve : 0;
-        const height = belowToolbar >= 480 ? belowToolbar : Math.max(440, window.innerHeight - reserve - 24);
+        const height = fixedSchedule() && calTop !== null ? Math.max(300, belowToolbar)
+            : belowToolbar >= 480 ? belowToolbar : Math.max(440, window.innerHeight - reserve - 24);
         const headH = 54;
         const px = Math.min(HOUR_MAX_PX, Math.max(HOUR_MIN_PX, (height - headH) / ((end - start) / 60)));
         return { start, end, height, px: Math.floor(px) };
+    }
+
+    /** Laptop/monitor Schedule layout: page locked to the window, calendar and side panel scroll on their own. */
+    function fixedSchedule() {
+        return window.innerWidth >= 1100 && window.innerHeight >= 520;
     }
 
     function blockTier(h, wide) {
@@ -853,7 +860,7 @@
                 <span class="muted num sched-count">${B.activityCount} blocks · ${H(scheduled)} h scheduled</span>
             </div>
             ${B.problems.length ? `<div class="banner bad">▲ ${esc(B.problems[0])}${B.problems.length > 1 ? ` <button class="btn sm" data-tab-go="overview">See all ${B.problems.length}</button>` : ''}</div>` : ''}
-            <div class="sched-layout">
+            <div class="sched-layout" style="--cal-h:${geo.height}px">
                 <div class="sched-main view-${ui.view}">${calendar}${agenda}</div>
                 <aside class="sched-rail">
                     ${dayFreeHtml(plan, unsched)}
@@ -956,8 +963,6 @@
         const open = TB.dayOpenTime(acts, d);
         const clock = m => (m === TB.DAY_MIN ? '24:00' : TB.formatTime(m));
         const windows = open.windows.filter(w => w.minutes >= 15);
-        const longest = windows.slice().sort((x, y) => y.minutes - x.minutes)[0];
-        const freeBlocks = cat('free') ? pieces(plan).filter(p => p.day === d && p.a.categoryId === 'free').reduce((t, p) => t + p.end - p.start, 0) : 0;
         const strip = open.windows.map(w =>
             `<i style="left:${w.start / TB.DAY_MIN * 100}%;width:${w.minutes / TB.DAY_MIN * 100}%" data-tip="Open · ${clock(w.start)}–${clock(w.end)} · ${H(w.minutes / 60)} h"></i>`).join('');
         const prev = (d + 6) % 7;
@@ -971,9 +976,7 @@
             <div class="df-main"><span class="df-num">${H(open.free)}</span><span class="df-unit">${open.free === 1 ? 'hour' : 'hours'} open</span></div>
             <div class="df-strip" aria-hidden="true">${strip}</div>
             <div class="df-scale"><span>12a</span><span>6a</span><span>12p</span><span>6p</span><span>12a</span></div>
-            <div class="df-sub">${H(open.booked)} h of ${TB.DAYS[d]} is booked on the calendar${longest ? ` · longest open window <b>${clock(longest.start)}–${clock(longest.end)}</b> (${H(longest.minutes / 60)} h)` : ''}${freeBlocks ? ` · plus ${H(freeBlocks / 60)} h already blocked as Free Time` : ''}.</div>
-            ${windows.length ? `<div class="df-windows">${windows.map(w => `<span>${clock(w.start)}–${clock(w.end)} · ${H(w.minutes / 60)}h</span>`).join('')}</div>` : ''}
-            ${unsched.some(c => c.adjust > 0) ? '<div class="df-note">Weekly hours budgeted without a time slot aren’t tied to a day, so they aren’t subtracted here.</div>' : ''}
+            ${windows.length ? `<div class="df-windows">${windows.map(w => `<span data-tip="Open · ${clock(w.start)}–${clock(w.end)}">${rangeShort(w.start, w.end)} · ${H(w.minutes / 60)}h</span>`).join('')}</div>` : ''}
         </section>`;
     }
 
@@ -1943,6 +1946,17 @@
             if (e.target.closest('[data-tip]') && !(e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('[data-tip]'))) hideTip();
         });
         window.addEventListener('scroll', hideTip, { passive: true });
+
+        // Schedule on a laptop/monitor: the page doesn't scroll, so a wheel/trackpad scroll anywhere outside the
+        // side panel (header, toolbar, banners) moves the calendar. No more hunting for the right spot.
+        window.addEventListener('wheel', e => {
+            if (ui.tab !== 'schedule' || !fixedSchedule() || e.ctrlKey) return;
+            if (e.target.closest('.sched-rail, .cal-scroll, .sidebar, dialog, select, textarea')) return;
+            const sc = $('.cal-scroll');
+            if (!sc || sc.scrollHeight <= sc.clientHeight) return;
+            sc.scrollTop += e.deltaMode === 1 ? e.deltaY * 32 : e.deltaY;
+            e.preventDefault();
+        }, { passive: false });
 
         // Re-fit the calendar to the window; keep the "now" line moving.
         let resizeTimer = null;

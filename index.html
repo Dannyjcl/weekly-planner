@@ -10,7 +10,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
     <!-- ?v= forces browsers to fetch fresh files after a release; bump it whenever css/js change -->
-    <link rel="stylesheet" href="css/styles.css?v=20261208">
+    <link rel="stylesheet" href="css/styles.css?v=20261208b">
 </head>
 <body>
 
@@ -86,12 +86,12 @@
 <dialog id="dlg"></dialog>
 <div class="tooltip hidden" id="tooltip" role="tooltip"></div>
 
-<script src="js/engine.js?v=20261208"></script>
-<script src="js/gcal-config.js?v=20261208"></script>
-<script src="js/gcal.js?v=20261208"></script>
-<script src="js/app.js?v=20261208"></script>
+<script src="js/engine.js?v=20261208b"></script>
+<script src="js/gcal-config.js?v=20261208b"></script>
+<script src="js/gcal.js?v=20261208b"></script>
+<script src="js/app.js?v=20261208b"></script>
 <script type="module">
-    import { sync } from "./js/planner-sync.js?v=20261208";
+    import { sync } from "./js/planner-sync.js?v=20261208b";
 
     // Pull this month's numbers from the budget app
     const money = n => (n < 0 ? "-" : "") + "$" + Math.abs(n).toFixed(0).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
