@@ -1255,3 +1255,60 @@ dialog::backdrop { background: rgba(2,4,10,0.6); backdrop-filter: blur(4px); }
 @media (max-width: 380px) {
     .stat-cards { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* ── Fit & scroll pass ──────────────────────────────────────────
+   Schedule on laptops/monitors: the page is locked to the window. The
+   calendar scrolls on its own (wheel anywhere outside the side panel
+   moves it — see app.js), and the side panel is its own scroller. */
+@media (min-width: 1100px) and (min-height: 520px) {
+    html[data-tab="schedule"], html[data-tab="schedule"] body { height: 100%; overflow: hidden; }
+    html[data-tab="schedule"] main { padding-bottom: 14px; }
+    html[data-tab="schedule"] .sched-rail {
+        position: static; height: var(--cal-h); overflow-y: auto; overscroll-behavior: contain;
+        padding-right: 6px; margin-right: -6px;
+        scrollbar-width: thin; scrollbar-color: rgba(255,255,255,0.15) transparent;
+    }
+    html[data-tab="schedule"] .sched-rail::-webkit-scrollbar { width: 6px; }
+    html[data-tab="schedule"] .sched-rail::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.15); border-radius: 6px; }
+    html[data-tab="schedule"] .sched-rail > * { flex-shrink: 0; }
+}
+
+/* Free-time card: just the number, the strip and the open windows */
+.df-windows { margin-top: 12px; }
+
+/* Sidebar: smaller items so everything fits without the bar scrolling */
+.sidebar { gap: 12px; padding: 14px 12px 12px; overflow: hidden; }
+.app-icon { width: 42px; height: 42px; border-radius: 13px; }
+.app-icon svg { width: 22px; height: 22px; }
+.brand-text b { font-size: 16px; }
+.tabs { gap: 2px; }
+.tab { padding: 8px 12px; gap: 10px; font-size: 14px; border-radius: 13px; }
+.tab svg { width: 19px; height: 19px; }
+.mini-cal { padding: 10px 8px 8px; border-radius: 18px; }
+.mc-hd { margin-bottom: 6px; }
+.mc-hd b { font-size: 14px; }
+.mc-dow { font-size: 10.5px; padding-bottom: 2px; }
+.mc-day { height: 24px; font-size: 12px; }
+.mc-day.sel::before { width: 23px; margin-left: -11.5px; }
+.side-foot { gap: 4px; font-size: 11.5px; }
+/* Short windows (e.g. a laptop at 125% scaling): drop the extras before anything would overflow */
+@media (min-width: 761px) and (max-height: 700px) {
+    .side-foot { display: none; }
+    .mc-day { height: 22px; }
+}
+@media (min-width: 761px) and (max-height: 560px) {
+    .mini-cal { display: none; }
+}
+
+/* Header: a little tighter on shorter screens so the calendar gets the room */
+@media (min-width: 761px) and (max-height: 860px) {
+    .topbar { padding: 18px 28px 10px; }
+    .hd-title h1 { font-size: 32px; }
+    .weeknav { margin-top: 2px; }
+    .weeknav .label { font-size: 15px; }
+    .add-btn { width: 46px; height: 46px; border-radius: 15px; }
+    .hd-actions { padding-top: 2px; }
+}
+
+/* Use the width of large monitors */
+main, .topbar { max-width: 1760px; }
