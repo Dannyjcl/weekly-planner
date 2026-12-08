@@ -157,6 +157,7 @@
             end: a.end,
             classification: CLASSIFICATIONS.includes(a.classification) ? a.classification : 'inherit',
         };
+        if (a.google === true) out.google = true;     // "Send to Google Calendar" (only stored when on)
         if (!out.name) {
             const cat = categories.find(c => c.id === a.categoryId);
             out.name = cat ? cat.name : '';

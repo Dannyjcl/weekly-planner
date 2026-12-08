@@ -69,7 +69,17 @@
             if (window.CloudSync) window.CloudSync.save();
         } catch (e) {
             toast('Could not save — browser storage is unavailable or full.');
+            return;
         }
+        pushToGoogle();
+    }
+
+    /** Phase 2: send ticked blocks for this week and next (base weeks only, never scenarios). */
+    function pushToGoogle(now) {
+        if (!window.GCal || !window.GCal.queuePush) return;
+        const thisWeek = TB.weekKey(new Date());
+        const nextWeek = window.GCal.addDays(thisWeek, 7);
+        window.GCal.queuePush({ [thisWeek]: state.weeks[thisWeek] || null, [nextWeek]: state.weeks[nextWeek] || null }, state.categories, now);
     }
 
     function commit() {
@@ -521,8 +531,9 @@
             const flex = typeOf(p.a) === 'flexible';
             const clash = clashIds.has(p.a.id);
             const carried = p.cont || p.start < geo.start;
-            const tip = `${p.a.name} · ${c.name} · ${flex ? 'flexible' : 'fixed'}\n${TB.DAYS_SHORT[p.a.day]} ${timeRange(p.a)} · ${H(dur)} h${clash ? ' · overlaps another block' : ''}`;
-            const name = `${clash ? '<span class="warn-ic" aria-hidden="true">⚠</span>' : ''}${carried ? '<span class="cont" aria-hidden="true">↪</span>' : ''}${esc(p.a.name)}`;
+            const toG = p.a.google && !scenario();
+            const tip = `${p.a.name} · ${c.name} · ${flex ? 'flexible' : 'fixed'}\n${TB.DAYS_SHORT[p.a.day]} ${timeRange(p.a)} · ${H(dur)} h${clash ? ' · overlaps another block' : ''}${toG ? ' · sent to Google Calendar' : ''}`;
+            const name = `${toG ? '<span class="to-g" aria-hidden="true"></span>' : ''}${clash ? '<span class="warn-ic" aria-hidden="true">⚠</span>' : ''}${carried ? '<span class="cont" aria-hidden="true">↪</span>' : ''}${esc(p.a.name)}`;
             const body = tier === 'xs' ? ''
                 : tier === 'sm' ? `<span class="bn">${name}</span><span class="bt">${TB.formatTime(p.a.start)}</span>`
                 : `<span class="bn">${name}</span><span class="bt">${timeRange(p.a)} · ${H(dur)}h</span>${tier === 'lg' ? `<span class="bc">${esc(c.name)}</span>` : ''}`;
@@ -648,6 +659,14 @@
             : `<div class="agenda-item gcal" style="--c:var(--gcal)">${inner}</div>`;
     }
 
+    /** Phase 2 status: blocks being sent to / sent to Google. */
+    function pushChip(p) {
+        if (!p || p.state === 'idle') return '';
+        if (p.state === 'sending') return '<span class="gc-chip push">↑ Sending to Google…</span>';
+        if (p.state === 'error') return `<span class="gc-chip err push" title="${esc(p.message)}">↑ ${esc(p.message)}</span>`;
+        return `<span class="gc-chip push" title="Your ticked blocks for this week and next are on the TimeBudget calendar">↑ Sent to Google</span>`;
+    }
+
     /** Toolbar control: connect / reload / status (see js/gcal.js for the two ways to connect). */
     function gcalBarHtml() {
         if (!window.GCal) return '';
@@ -661,7 +680,7 @@
             case 'busy': return `<span class="gc-bar"><span class="gc-chip"><i class="gc-dot"></i>Waiting for Google…</span></span>`;
             case 'loading': return `<span class="gc-bar"><span class="gc-chip"><i class="gc-dot"></i>Loading calendar…</span></span>`;
             case 'error': return `<span class="gc-bar"><span class="gc-chip err"><i class="gc-dot"></i>${esc(st.message)}</span><button class="btn sm ghost" data-action="gcal-refresh">Retry</button>${st.mode === 'bridge' ? '<button class="btn sm ghost" data-action="gcal-setup">Settings</button>' : ''}</span>`;
-            case 'ok': if (st.mode === 'bridge') return `<span class="gc-bar"><span class="gc-chip${st.offline ? ' off' : ''}" ${st.offline ? `title="Couldn’t reach Google; showing the copy saved ${ago(st.offline)}"` : ''}><i class="gc-dot"></i>Google Calendar · ${st.count} event${st.count !== 1 ? 's' : ''}${st.offline ? ` · offline, saved ${ago(st.offline)}` : ''}</span><button class="btn sm ghost" data-action="gcal-refresh" title="Reload events" aria-label="Reload Google Calendar events">↻</button><button class="btn sm ghost" data-action="gcal-setup" title="Google Calendar connection">Settings</button></span>`;
+            case 'ok': if (st.mode === 'bridge') return `<span class="gc-bar"><span class="gc-chip${st.offline ? ' off' : ''}" ${st.offline ? `title="Couldn’t reach Google; showing the copy saved ${ago(st.offline)}"` : ''}><i class="gc-dot"></i>Google Calendar · ${st.count} event${st.count !== 1 ? 's' : ''}${st.offline ? ` · offline, saved ${ago(st.offline)}` : ''}</span><button class="btn sm ghost" data-action="gcal-refresh" title="Reload events" aria-label="Reload Google Calendar events">↻</button>${pushChip(st.push)}<button class="btn sm ghost" data-action="gcal-setup" title="Google Calendar connection">Settings</button></span>`;
                 return `<span class="gc-bar"><span class="gc-chip"><i class="gc-dot"></i>Google Calendar · ${st.count} event${st.count !== 1 ? 's' : ''}</span><button class="btn sm ghost" data-action="gcal-refresh" title="Reload events" aria-label="Reload Google Calendar events">↻</button><button class="btn sm ghost" data-action="gcal-disconnect" title="Stop showing Google Calendar on this device">Disconnect</button></span>`;
             default: return '';
         }
@@ -1144,6 +1163,7 @@
                     <label class="field"><span>Start</span><input class="input" type="time" name="start" step="300" value="${TB.formatTime(a.start)}" required></label>
                     <label class="field"><span>End</span><input class="input" type="time" name="end" step="300" value="${TB.formatTime(a.end)}" required></label>
                 </div>
+                ${window.GCal && window.GCal.bridge() && !scenario() ? `<label class="check-row"><input type="checkbox" name="google"${a.google ? ' checked' : ''}><span>Send to Google Calendar<small>Adds it to your TimeBudget calendar in Google and keeps it updated</small></span></label>` : ''}
                 <div class="preview" id="act-preview"></div>
                 <div class="errors hidden" id="act-errors"></div>
             </div>
@@ -1172,6 +1192,7 @@
                 name, categoryId: form.categoryId.value, day,
                 start: TB.parseTime(form.start.value), end: TB.parseTime(form.end.value),
                 classification: form.classification.value,
+                ...((form.google ? form.google.checked : a.google) ? { google: true } : {}),
             }));
         };
 
@@ -1231,7 +1252,7 @@
                 toast(`Deleted “${existing.name}”.`);
             } else if (b.dataset.dlg === 'duplicate') {
                 closeDialog();
-                openActivityDialog(null, { name: existing.name, categoryId: existing.categoryId, day: (existing.day + 1) % 7, start: existing.start, end: existing.end, classification: existing.classification });
+                openActivityDialog(null, { name: existing.name, categoryId: existing.categoryId, day: (existing.day + 1) % 7, start: existing.start, end: existing.end, classification: existing.classification, google: !!existing.google });
             }
         }));
         update();
@@ -1347,6 +1368,7 @@
             if (msg) { err.textContent = msg; return; }
             closeDialog();
             toast('Google Calendar connected.');
+            pushToGoogle(true);
         });
         const off = form.querySelector('[data-dlg="gcal-off"]');
         if (off) off.addEventListener('click', () => {
@@ -1645,7 +1667,7 @@
     /* ── Cloud sync hooks (used by js/planner-sync.js) ──────── */
 
     // Another device changed the data: reload state and redraw.
-    window.plannerReload = () => { loadState(); render(); };
+    window.plannerReload = () => { loadState(); render(); pushToGoogle(); };
 
     // Google Calendar events arrived (or connection changed): redraw the schedule.
     if (window.GCal) window.GCal.onChange(() => { if (ui.tab === 'schedule') render(); });
@@ -1653,4 +1675,5 @@
     loadState();
     bind();
     render();
+    pushToGoogle();
 })();

@@ -37,6 +37,17 @@ The URL and key are saved to your account through cloud sync (your owner-only Fi
 
 `CALENDARS` in the script picks what's sent: `'selected'` (every calendar ticked in your Google Calendar sidebar, the default), `'primary'`, or a list of calendar IDs.
 
+### Sending planner blocks to Google (Phase 2)
+
+Tick **Send to Google Calendar** when you add or edit an activity. Ticked blocks for **this week and next week** are kept on a separate **TimeBudget** calendar in your Google account (the script creates it, in orange). Blocks you don't tick, like sleep, stay in the planner only. Ticked blocks show a small blue dot.
+
+- **Automatic:** a few seconds after you add, move, edit, untick or delete a block, the planner sends that week's full list and the script makes the TimeBudget calendar match: it creates new events, updates changed ones and removes ones that are gone. The toolbar shows *↑ Sent to Google*, or the reason it couldn't (it retries every minute).
+- **The planner owns these events.** If you edit one in Google Calendar, the next sync puts it back. Your other calendars are never written to, and TimeBudget events are left out when the planner reads Google, so nothing shows up twice.
+- **Scenarios never sync.** Only your real (base) weeks do.
+- Past weeks stay on the calendar as they were last sent.
+
+If you set up the script before Phase 2, paste the new `apps-script/Code.gs` over the old one (keep your `KEY`), then **Deploy → Manage deployments → ✏️ → Version: New version → Deploy**. The URL stays the same. The first send asks nothing new, because the script already has calendar access. `testPush` in the editor adds and removes a test block if you want to check it.
+
 ### Older option: OAuth popup
 
 `js/gcal.js` can also connect through Google's sign-in popup if you put a Web client ID in `js/gcal-config.js` (Calendar API enabled, yourself as a test user, `https://dannyjcl.github.io` as an authorized JavaScript origin). The token lasts about an hour and lives only in that browser tab, and popups are unreliable in the iPhone home-screen app, which is why the bridge is the default. If both are set, the bridge is used.
@@ -68,5 +79,5 @@ npm test           # node --test, no dependencies
 | `js/cloud-sync.js` | Shared Firebase sync module (Google sign-in, live Firestore sync, cross-app reads) |
 | `js/planner-sync.js` | Planner's sync config + weekly summary published for other apps |
 | `js/gcal.js` | Read-only Google Calendar: connects through the Apps Script bridge (or the OAuth popup), fetches the week, caches it, turns events into schedule blocks in Central time |
-| `apps-script/Code.gs` | The Apps Script bridge you deploy in your own Google account |
+| `apps-script/Code.gs` | The Apps Script bridge you deploy in your own Google account: reads your events, and keeps the TimeBudget calendar matching your ticked blocks |
 | `js/gcal-config.js` | Google Calendar settings (OAuth client ID, calendar, time zone) |

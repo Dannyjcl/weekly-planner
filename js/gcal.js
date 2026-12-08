@@ -44,6 +44,8 @@
     const BRIDGE_KEY = 'gcal:bridge';         // localStorage, synced by cloud-sync: { url, key }
     const CACHE_KEY = 'gcal:cache';           // localStorage, this device only: { weekKey: { items, at } }
     const CACHE_WEEKS = 8;
+    const PUSHED_KEY = 'gcal:pushed';         // localStorage, this device only: { weekKey: hash of what was last sent }
+    const PUSH_DELAY = 2500;                  // wait for edits to settle before sending
 
     /* ── Pure helpers ──────────────────────────────────────── */
 
@@ -60,6 +62,17 @@
     /** UTC ms of 00:00 on the calendar date y-m-d in time zone tz (DST-safe). */
     function zonedMidnight(y, m, d, tz) {
         const guess = Date.UTC(y, m - 1, d);
+        const offsetAt = t => {
+            const p = partsIn(t, tz);
+            return Date.UTC(p.y, p.m - 1, p.d, p.h, p.mi) - t;
+        };
+        const first = guess - offsetAt(guess);
+        return guess - offsetAt(first);
+    }
+
+    /** UTC ms of wall-clock time `min` minutes after midnight on y-m-d in tz (DST-safe). */
+    function zonedTime(y, m, d, min, tz) {
+        const guess = Date.UTC(y, m - 1, d, 0, min);
         const offsetAt = t => {
             const p = partsIn(t, tz);
             return Date.UTC(p.y, p.m - 1, p.d, p.h, p.mi) - t;
@@ -141,12 +154,35 @@
         return { timed, allDay };
     }
 
+    /**
+     * Phase 2: the Google events one week's plan should have on the TimeBudget calendar.
+     * Only blocks ticked "Send to Google Calendar" (activity.google === true).
+     * key = "<weekKey>|<activity id>" is how the script recognises its own events.
+     * A block that ends at or before its start crosses midnight into the next day.
+     */
+    function planEvents(plan, weekKey, tz, categories) {
+        const names = {};
+        (categories || []).forEach(c => { names[c.id] = c.name; });
+        return ((plan && plan.activities) || []).filter(a => a && a.google === true).map(a => {
+            const [y, m, d] = addDays(weekKey, a.day).split('-').map(Number);
+            const [y2, m2, d2] = addDays(weekKey, a.end <= a.start ? a.day + 1 : a.day).split('-').map(Number);
+            const cat = names[a.categoryId];
+            return {
+                key: weekKey + '|' + a.id,
+                title: a.name,
+                start: zonedTime(y, m, d, a.start, tz),
+                end: zonedTime(y2, m2, d2, a.end, tz),
+                desc: (cat ? cat + ' · ' : '') + 'Sent from TimeBudget. Edit it in the planner; changes made here are replaced on the next sync.',
+            };
+        }).sort((p, q) => p.start - q.start || (p.key < q.key ? -1 : 1));
+    }
+
     /** Is this an Apps Script web-app URL (…/macros/s/<id>/exec)? */
     function bridgeUrlOk(url) {
         return /^https:\/\/script\.google\.com\/(a\/macros\/[\w.-]+|macros)\/s\/[\w-]{20,}\/exec$/.test(String(url || '').trim());
     }
 
-    const pure = { SCOPE, BRIDGE_KEY, zonedMidnight, weekBounds, addDays, toWeek, partsIn, bridgeUrlOk };
+    const pure = { SCOPE, BRIDGE_KEY, zonedMidnight, zonedTime, weekBounds, addDays, toWeek, partsIn, bridgeUrlOk, planEvents };
     if (!win) return pure;
 
     /* ── Browser part ──────────────────────────────────────── */
@@ -211,6 +247,8 @@
     function clearBridge() {
         lsSet(BRIDGE_KEY, null);
         lsSet(CACHE_KEY, null);
+        lsSet(PUSHED_KEY, null);
+        pushAgain = null; clearTimeout(pushTimer); push.state = 'idle';
         bridgeChanged();
         saveSynced();
         emit();
@@ -362,6 +400,83 @@
         emit();
     }
 
+    /* ── Phase 2: send ticked planner blocks to the TimeBudget calendar ── */
+
+    const push = { state: 'idle', at: 0, message: '' };   // idle | sending | ok | error
+    let pushTimer = null;
+    let pushRunning = false;
+    let pushAgain = null;
+
+    function hashOf(events) {
+        const str = JSON.stringify(events);
+        let h = 5381;
+        for (let i = 0; i < str.length; i++) h = ((h * 33) ^ str.charCodeAt(i)) >>> 0;
+        return h.toString(36) + ':' + events.length;
+    }
+    function readPushed() { try { return JSON.parse(lsGet(PUSHED_KEY)) || {}; } catch (e) { return {}; } }
+
+    /**
+     * Queue a sync. `weeksToPlans` is { weekKey: plan|null } (base weeks only, never
+     * scenarios). Only weeks whose ticked blocks changed since the last send go out.
+     */
+    function queuePush(weeksToPlans, categories, now) {
+        if (!getBridge()) return;
+        pushAgain = { weeksToPlans, categories, force: !!now };
+        clearTimeout(pushTimer);
+        pushTimer = setTimeout(runPush, now ? 0 : PUSH_DELAY);
+    }
+
+    async function runPush() {
+        if (pushRunning || !pushAgain) return;
+        const b = getBridge();
+        if (!b) { pushAgain = null; return; }
+        const job = pushAgain; pushAgain = null;
+        const pushed = readPushed();
+        const todo = Object.keys(job.weeksToPlans).map(wk => {
+            const events = planEvents(job.weeksToPlans[wk], wk, cfg.timeZone, job.categories);
+            return { wk, events, hash: hashOf(events) };
+        }).filter(w => job.force || pushed[w.wk] !== w.hash);
+        if (!todo.length) return;
+        pushRunning = true;
+        push.state = 'sending'; emit();
+        try {
+            for (const w of todo) {
+                const bounds = weekBounds(w.wk, cfg.timeZone);
+                let body;
+                try {
+                    const res = await win.fetch(b.url, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'text/plain;charset=utf-8' },      // "simple" request: no CORS preflight
+                        body: JSON.stringify({ key: b.key, action: 'push', week: w.wk, from: bounds[0], to: bounds[7], events: w.events }),
+                    });
+                    const text = await res.text();
+                    try { body = JSON.parse(text); } catch (e) {
+                        throw Object.assign(new Error(/doPost/.test(text)
+                            ? 'Update the Apps Script to the new version (Deploy → Manage deployments → ✏️ → New version).'
+                            : 'Unexpected answer from the calendar script.'), { fatal: true });
+                    }
+                } catch (e) {
+                    if (e.fatal) throw e;
+                    throw new Error('Couldn’t reach Google to send your blocks. It will retry.');
+                }
+                if (!body || body.error) throw new Error((body && body.message) || 'The calendar script returned an error.');
+                const p = readPushed();
+                p[w.wk] = w.hash;
+                Object.keys(p).sort().slice(0, -6).forEach(k => delete p[k]);
+                lsSet(PUSHED_KEY, JSON.stringify(p));
+            }
+            push.state = 'ok'; push.at = Date.now(); push.message = '';
+        } catch (e) {
+            push.state = 'error'; push.message = e.message;
+            if (!pushAgain) pushAgain = Object.assign({}, job, { force: false });   // retry the same weeks
+            clearTimeout(pushTimer);
+            pushTimer = setTimeout(runPush, 60000);
+        }
+        pushRunning = false;
+        emit();
+        if (pushAgain && push.state === 'ok') runPush();
+    }
+
     /** Events for a week if we have them; starts a fetch when needed. */
     function forWeek(weekKey) {
         bridgeChanged();
@@ -403,7 +518,7 @@
             const w = weeks[weekKey];
             if (w && w.error && !w.data) return { state: 'error', message: w.error, mode: 'bridge' };
             if (!w || !w.data) return { state: 'loading', mode: 'bridge' };
-            return { state: w.loading ? 'loading' : 'ok', count: countOf(w.data), offline: w.offline || 0, mode: 'bridge' };
+            return { state: w.loading ? 'loading' : 'ok', count: countOf(w.data), offline: w.offline || 0, mode: 'bridge', push: Object.assign({}, push) };
         }
         if (!configured) return { state: 'setup' };
         if (busy) return { state: 'busy' };
@@ -422,7 +537,7 @@
 
     const api = Object.assign({}, pure, {
         timeZone: cfg.timeZone,
-        connect, disconnect, refresh, forWeek, status, setBridge, clearBridge,
+        connect, disconnect, refresh, forWeek, status, setBridge, clearBridge, queuePush,
         bridge: () => { const b = getBridge(); return b ? { url: b.url } : null; },   // never hands out the key
         onChange: fn => { listeners.add(fn); return () => listeners.delete(fn); },
     });

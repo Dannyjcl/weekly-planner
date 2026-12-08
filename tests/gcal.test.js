@@ -116,3 +116,44 @@ test('bridge items (same shape as the API, with a day-view link) convert like AP
     assert.equal(w.timed[0].link, 'https://www.google.com/calendar/r/day/2026/11/17');
     assert.deepEqual(w.allDay.map(d => d.length), [0, 0, 1, 1, 0, 0, 0]);
 });
+
+/* ── Phase 2: planner blocks → Google events ── */
+
+const act = (id, day, start, end, extra) => Object.assign({ id, name: id, categoryId: 'study', day, start, end, classification: 'inherit' }, extra || {});
+const CATS = [{ id: 'study', name: 'Study' }];
+
+test('only blocks ticked "Send to Google Calendar" become events', () => {
+    const plan = { activities: [act('a', 0, 9 * 60, 10 * 60, { google: true }), act('sleep', 0, 23 * 60, 7 * 60)], adjust: {} };
+    const ev = G.planEvents(plan, WEEK, TZ, CATS);
+    assert.equal(ev.length, 1);
+    assert.equal(ev[0].key, WEEK + '|a');
+    assert.equal(ev[0].title, 'a');
+    assert.match(ev[0].desc, /^Study · /);
+});
+
+test('block times convert to exact Central wall-clock times', () => {
+    // Tuesday Nov 17 2026 14:00–15:30 Central = 20:00–21:30 UTC
+    const ev = G.planEvents({ activities: [act('a', 1, 14 * 60, 15 * 60 + 30, { google: true })] }, WEEK, TZ, CATS)[0];
+    assert.equal(new Date(ev.start).toISOString(), '2026-11-17T20:00:00.000Z');
+    assert.equal(new Date(ev.end).toISOString(), '2026-11-17T21:30:00.000Z');
+});
+
+test('a block crossing midnight ends on the next day (and Sunday rolls into Monday)', () => {
+    const ev = G.planEvents({ activities: [act('late', 6, 22 * 60, 1 * 60, { google: true })] }, WEEK, TZ, CATS)[0];
+    assert.equal(new Date(ev.start).toISOString(), '2026-11-23T04:00:00.000Z');   // Sun 22:00 CST
+    assert.equal(new Date(ev.end).toISOString(), '2026-11-23T07:00:00.000Z');     // Mon 01:00 CST
+});
+
+test('times stay right on DST change days', () => {
+    // Sunday Mar 8 2026 is the spring-forward day; week starts Mon Mar 2. 09:00 CDT = 14:00 UTC
+    const ev = G.planEvents({ activities: [act('a', 6, 9 * 60, 10 * 60, { google: true })] }, '2026-03-02', TZ, CATS)[0];
+    assert.equal(new Date(ev.start).toISOString(), '2026-03-08T14:00:00.000Z');
+    // Sunday Nov 1 2026 fall-back; week starts Mon Oct 26. 09:00 CST = 15:00 UTC
+    const ev2 = G.planEvents({ activities: [act('b', 6, 9 * 60, 10 * 60, { google: true })] }, '2026-10-26', TZ, CATS)[0];
+    assert.equal(new Date(ev2.start).toISOString(), '2026-11-01T15:00:00.000Z');
+});
+
+test('an empty or missing plan sends an empty list (so the script clears that week)', () => {
+    assert.deepEqual(G.planEvents(null, WEEK, TZ, CATS), []);
+    assert.deepEqual(G.planEvents({ activities: [] }, WEEK, TZ, CATS), []);
+});
