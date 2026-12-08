@@ -8,18 +8,23 @@
     const STORE_KEY = 'timebudget:v1';
     const UI_KEY = 'timebudget:ui';
     // Schedule sizing: hour rows stretch to fill the screen, within these bounds.
-    const HOUR_MIN_PX = 40;
+    const HOUR_MIN_PX = 34;
     const HOUR_MAX_PX = 72;
-    const DAY_START_HOUR = 6;      // "Day" range starts here unless something is scheduled earlier
+    // With sleep hidden, the grid runs from the first waking block to the last one.
+    // These are the fallbacks for a day (or week) with nothing scheduled.
+    const DEFAULT_WAKE_HOUR = 7;
+    const DEFAULT_BED_HOUR = 23;
+    const MIN_AWAKE_HOURS = 10;    // never shrink the grid below this many hours
     let hourPx = 44;               // current row height, recomputed on every schedule render
     let calRange = { start: 0, end: 24 * 60 };
     let calDefaultScroll = 0;
     let calResetScroll = false;
     let calTop = null;             // page offset of the calendar from the last render
+    const MONTH_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
     const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     const PRESETS = ['Normal Week', 'Exam Week', 'Game Week', 'Tournament Week', 'Internship Week'];
     const AGG_SERIES = {
-        discretionary: { name: 'Discretionary', color: '#ffab2e' },
+        discretionary: { name: 'Discretionary', color: '#7FB2FF' },
         allocated: { name: 'Allocated', color: '#c3c9d2' },
         athletics: { name: 'Athletics', color: '#ff7a45' },
     };
@@ -39,7 +44,9 @@
         compareId: null,
         whatif: null,
         series: ['study', 'sleep', 'athletics', 'social', 'discretionary'],
-        calRange: 'day',           // 'day' (06–24) or 'full' (00–24)
+        view: 'week',              // schedule view: 'week' (7 columns) or 'day' (one column)
+        showSleep: false,          // false: the grid starts at the first waking block; sleep shows as a ☾ chip
+        miniMonth: null,           // month shown in the sidebar calendar (null = follow the selected day)
     };
 
     function loadState() {
@@ -58,14 +65,16 @@
             const u = JSON.parse(localStorage.getItem(UI_KEY)) || {};
             if (typeof u.tab === 'string') ui.tab = u.tab;
             if (Array.isArray(u.series)) ui.series = u.series.filter(s => typeof s === 'string');
-            if (u.calRange === 'full' || u.calRange === 'day') ui.calRange = u.calRange;
+            if (u.view === 'day' || u.view === 'week') ui.view = u.view;
+            if (typeof u.showSleep === 'boolean') ui.showSleep = u.showSleep;
+            else if (u.calRange === 'full') ui.showSleep = true;   // old "24 h" setting
         } catch (e) { /* ignore */ }
     }
 
     function save() {
         try {
             localStorage.setItem(STORE_KEY, JSON.stringify(state));
-            localStorage.setItem(UI_KEY, JSON.stringify({ tab: ui.tab, series: ui.series, calRange: ui.calRange }));
+            localStorage.setItem(UI_KEY, JSON.stringify({ tab: ui.tab, series: ui.series, view: ui.view, showSleep: ui.showSleep }));
             if (window.CloudSync) window.CloudSync.save();
         } catch (e) {
             toast('Could not save — browser storage is unavailable or full.');
@@ -176,6 +185,76 @@
         }
     }
 
+    /* ── Daily notes (planner-note-YYYY-MM-DD → text; synced with the "planner-" prefix) ── */
+
+    function ymd(d) {
+        return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    }
+
+    function noteKey(i) { return 'planner-note-' + ymd(dayDate(i)); }
+
+    function loadNote(i) {
+        try { return localStorage.getItem(noteKey(i)) || ''; } catch (e) { return ''; }
+    }
+
+    function saveNote(i, text) {
+        try {
+            if (text.trim()) localStorage.setItem(noteKey(i), text);
+            else localStorage.removeItem(noteKey(i));
+            if (window.CloudSync) window.CloudSync.save();
+        } catch (e) {
+            toast('Could not save — browser storage is unavailable or full.');
+        }
+    }
+
+    /* ── Sleep ─────────────────────────────────────────────── */
+
+    function isSleep(a) {
+        const c = cat(a.categoryId);
+        return a.categoryId === 'sleep' || !!(c && /sleep/i.test(c.name));
+    }
+
+    /** Sleep that starts on each day (the night of day i), in minutes, plus the first such block. */
+    function sleepByDay(plan) {
+        const out = [0, 1, 2, 3, 4, 5, 6].map(() => ({ min: 0, first: null }));
+        (plan ? plan.activities : []).forEach(a => {
+            if (!isSleep(a)) return;
+            out[a.day].min += TB.durationMin(a.start, a.end);
+            if (!out[a.day].first || a.start > out[a.day].first.start) out[a.day].first = a;
+        });
+        return out;
+    }
+
+    /** "7:30 AM" / "11 PM" style clock for the redesigned schedule. */
+    function fmt12(min, short) {
+        const m = ((min % TB.DAY_MIN) + TB.DAY_MIN) % TB.DAY_MIN;
+        const h = Math.floor(m / 60);
+        const mm = m % 60;
+        const h12 = h % 12 === 0 ? 12 : h % 12;
+        const ap = h < 12 ? 'AM' : 'PM';
+        if (short && mm === 0) return h12 + ' ' + ap;
+        return h12 + ':' + String(mm).padStart(2, '0') + ' ' + ap;
+    }
+
+    function range12(start, end) {
+        const s = fmt12(start), e = fmt12(end === TB.DAY_MIN ? 0 : end);
+        // "8:00 – 9:15 AM" when both ends share AM/PM
+        return s.slice(-2) === e.slice(-2) ? s.slice(0, -3) + ' – ' + e : s + ' – ' + e;
+    }
+
+    /** Compact clock for narrow week columns: "7a", "9:30a", "12p". */
+    function clockShort(min, suffix) {
+        const m = ((min % TB.DAY_MIN) + TB.DAY_MIN) % TB.DAY_MIN;
+        const h = Math.floor(m / 60), mm = m % 60;
+        return (h % 12 === 0 ? 12 : h % 12) + (mm ? ':' + String(mm).padStart(2, '0') : '') + (suffix ? (h < 12 ? 'a' : 'p') : '');
+    }
+
+    function rangeShort(start, end) {
+        const e = end === TB.DAY_MIN ? 0 : end;
+        const same = (start % TB.DAY_MIN < 720) === (e % TB.DAY_MIN < 720);
+        return clockShort(start, !same) + '–' + clockShort(e, true);
+    }
+
     function timeRange(a) {
         return TB.formatTime(a.start) + '–' + TB.formatTime(a.end);
     }
@@ -209,15 +288,20 @@
         const act = document.activeElement;
         const fk = act && act.dataset ? act.dataset.fk : null;
         const caret = fk && typeof act.selectionStart === 'number' ? [act.selectionStart, act.selectionEnd] : null;
-        const typed = fk && act.tagName === 'INPUT' ? act.value : null;   // keep partial input like "1."
-        const typedBorder = fk && act.tagName === 'INPUT' ? act.style.borderColor : '';
+        const typing = fk && (act.tagName === 'INPUT' || act.tagName === 'TEXTAREA');
+        const typed = typing ? act.value : null;   // keep partial input like "1." and notes mid-edit
+        const typedBorder = typing ? act.style.borderColor : '';
         const scroller = $('.cal-scroll');
         const calScroll = scroller ? scroller.scrollTop : null;
 
         renderHeader();
         renderBanner();
         document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === ui.tab));
-        document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + ui.tab));
+        document.querySelectorAll('.view').forEach(v => {
+            const on = v.id === 'view-' + ui.tab;
+            v.classList.toggle('active', on);
+            if (!on) v.innerHTML = '';   // hidden views keep no stale inputs (ids like #task-new stay unique)
+        });
         const views = { overview: renderOverview, schedule: renderSchedule, budget: renderBudget, scenarios: renderScenarios, whatif: renderWhatIf, history: renderHistory };
         (views[ui.tab] || renderOverview)();
 
@@ -235,15 +319,56 @@
     }
 
     function renderHeader() {
+        const d = dayDate(ui.agendaDay);
+        $('#day-title').textContent = TB.DAYS[ui.agendaDay] + ', ' + MON[d.getMonth()] + ' ' + d.getDate();
         $('#week-title').textContent = weekTitle(ui.week);
-        $('#week-range').textContent = weekRange(ui.week);
-        $('#btn-today').classList.toggle('hidden', ui.week === TB.weekKey(new Date()));
+        const s = TB.parseWeekKey(ui.week);
+        const e = new Date(s);
+        e.setDate(e.getDate() + 6);
+        $('#week-range').textContent = fmtDate(s) + ' – ' + fmtDate(e);
+        $('#btn-today').classList.toggle('hidden', ui.week === TB.weekKey(new Date()) && ui.agendaDay === todayIdx);
         const sel = $('#plan-select');
         sel.innerHTML = '<option value="base">Base week</option>' +
             (state.scenarios.length ? '<optgroup label="Scenarios">' + state.scenarios.map(s => `<option value="${esc(s.id)}">◆ ${esc(s.name)}</option>`).join('') + '</optgroup>' : '') +
             '<option value="__new">+ New scenario…</option>';
         sel.value = ui.plan;
         sel.classList.toggle('is-scenario', ui.plan !== 'base');
+        renderMiniCal();
+    }
+
+    /** Sidebar month calendar: Monday-first like the planner's weeks. Click a date to jump to it. */
+    function renderMiniCal() {
+        const el = $('#mini-cal');
+        if (!el) return;
+        const sel = dayDate(ui.agendaDay);
+        const m = ui.miniMonth || new Date(sel.getFullYear(), sel.getMonth(), 1);
+        const first = new Date(m.getFullYear(), m.getMonth(), 1);
+        const start = new Date(first);
+        start.setDate(1 - (first.getDay() + 6) % 7);
+        const today = ymd(new Date());
+        const selKey = ymd(sel);
+        const weekStart = TB.parseWeekKey(ui.week);
+        const weekEnd = new Date(weekStart);
+        weekEnd.setDate(weekEnd.getDate() + 7);
+        let cells = '';
+        for (let i = 0; i < 42; i++) {
+            const d = new Date(start);
+            d.setDate(start.getDate() + i);
+            if (i === 35 && d.getMonth() !== m.getMonth()) break;   // drop an all-next-month last row
+            const k = ymd(d);
+            let open = 0;
+            try { const t = JSON.parse(localStorage.getItem('planner-' + k)); if (Array.isArray(t)) open = t.filter(x => !x.done).length; } catch (e) { /* ignore */ }
+            const cls = ['mc-day',
+                d.getMonth() !== m.getMonth() ? 'out' : '',
+                k === today ? 'today' : '',
+                k === selKey ? 'sel' : '',
+                d >= weekStart && d < weekEnd ? 'wk' : '',
+                open ? 'has' : ''].filter(Boolean).join(' ');
+            cells += `<button type="button" class="${cls}" data-action="pick-date" data-date="${k}" aria-label="${TB.DAYS[(d.getDay() + 6) % 7]} ${MON[d.getMonth()]} ${d.getDate()}${open ? `, ${open} open task${open !== 1 ? 's' : ''}` : ''}"${k === selKey ? ' aria-current="date"' : ''}>${d.getDate()}</button>`;
+        }
+        el.innerHTML = `<div class="mc-hd"><b>${MON[m.getMonth()]} ${m.getFullYear()}</b>
+                <span><button type="button" class="mc-nav" data-action="mini-month" data-step="-1" aria-label="Previous month">‹</button><button type="button" class="mc-nav" data-action="mini-month" data-step="1" aria-label="Next month">›</button></span></div>
+            <div class="mc-grid">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(x => `<span class="mc-dow">${x}</span>`).join('')}${cells}</div>`;
     }
 
     function renderBanner() {
@@ -270,10 +395,13 @@
     /* ── Overview ──────────────────────────────────────────── */
 
     function renderOverview() {
-        const B = budget(activePlan());
+        const plan = activePlan();
+        const B = budget(plan);
         const s = scenario();
         const base = s ? budget(basePlan()) : null;
         $('#view-overview').innerHTML = `
+            ${todayHtml(plan, B)}
+            <h2 class="section-h">This week’s 168 hours</h2>
             <div class="grid overview-grid">
                 <div class="col">
                     <div class="panel">${heroHtml(B, base)}</div>
@@ -297,6 +425,101 @@
                     ${targetsHtml(B)}
                 </div>
             </div>`;
+    }
+
+    /* Day-focused top of the Overview: stat cards, the day's schedule (Day/Week), quick stats, priorities, notes. */
+    function todayHtml(plan, B) {
+        const d = ui.agendaDay;
+        const acts = plan ? plan.activities : [];
+        const sleep = sleepByDay(plan);
+        const all = pieces(plan);
+        const dayPieces = all.filter(p => p.day === d).sort((p, q) => p.start - q.start || q.end - p.end);
+        const sleepToday = dayPieces.filter(p => isSleep(p.a)).reduce((t, p) => t + p.end - p.start, 0);
+        const awakeMin = TB.DAY_MIN - sleepToday;
+        const open = TB.dayOpenTime(acts, d);
+        const tasks = loadTasks(d);
+        const openTasks = tasks.filter(t => !t.done);
+        const isToday = ui.week === TB.weekKey(new Date()) && d === todayIdx;
+        const dayWord = isToday ? 'Today' : TB.DAYS[d];
+        const planned = B.discretionary > 0 ? Math.min(100, Math.round(B.allocated / B.discretionary * 100)) : 0;
+        const hm = min => { const h = Math.floor(min / 60), m = Math.round(min % 60); return m ? `${h}h ${m}m` : `${h}h`; };
+        const focus = openTasks.length
+            ? openTasks.slice(0, 2).map(t => esc(t.text)).join(' + ')
+            : tasks.length ? 'All done ✓' : 'Nothing on the list';
+
+        const cards = `<div class="stat-cards">
+            <div class="stat-card"><span class="sc-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/></svg></span>
+                <div class="sc-body"><span class="sc-k">${dayWord}’s Focus</span><b class="sc-focus">${focus}</b></div></div>
+            <div class="stat-card"><span class="sc-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>
+                <div class="sc-body"><span class="sc-k">Available Time</span><b class="sc-v">${hm(open.freeMin)} <small>of ${hm(awakeMin)} awake</small></b>
+                <div class="sc-bar"><i style="width:${awakeMin ? Math.min(100, open.freeMin / awakeMin * 100) : 0}%"></i></div></div></div>
+            <button class="stat-card" type="button" data-tab-go="schedule"><span class="sc-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="4"/><path d="m8 12 3 3 5-6"/></svg></span>
+                <div class="sc-body"><span class="sc-k">Tasks Due</span><b class="sc-v">${openTasks.length}${tasks.length ? ` <small>of ${tasks.length}</small>` : ''}</b></div><span class="sc-go" aria-hidden="true">›</span></button>
+            <div class="stat-card"><span class="sc-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M6 20v-7M12 20V5M18 20v-10"/></svg></span>
+                <div class="sc-body"><span class="sc-k">Week Planned</span><b class="sc-v">${planned}%</b>
+                <div class="sc-bar"><i style="width:${planned}%"></i></div></div></div>
+        </div>`;
+
+        // The day's blocks as a list (sleep collapsed into wake / bedtime rows), or a 7-day summary.
+        let sched;
+        if (ui.view === 'day') {
+            const wake = dayPieces.find(p => isSleep(p.a) && p.start === 0);
+            const bed = dayPieces.filter(p => isSleep(p.a) && p.end === TB.DAY_MIN).pop();
+            const awake = dayPieces.filter(p => !isSleep(p.a));
+            const row = p => {
+                const c = cat(p.a.categoryId);
+                const now = isToday && (() => { const n = new Date(); const m = n.getHours() * 60 + n.getMinutes(); return m >= p.start && m < p.end; })();
+                return `<div class="tl-row"><span class="tl-t">${fmt12(p.start, true)}</span>
+                    <button type="button" class="tl-card${now ? ' now' : ''}" style="--c:${c.color}" data-action="edit-act" data-id="${esc(p.a.id)}">
+                        <span class="tl-main"><b>${p.cont ? '↪ ' : ''}${esc(p.a.name)}</b><span>${esc(c.name)}${now ? ' · now' : ''}</span></span>
+                        <span class="tl-time">${range12(p.start, p.end)}</span></button></div>`;
+            };
+            const sleepRow = (p, label) => p ? `<div class="tl-row tl-sleep"><span class="tl-t">${fmt12(label === 'wake' ? p.end : p.start, true)}</span>
+                <button type="button" class="tl-card sleep" data-action="edit-act" data-id="${esc(p.a.id)}"><span class="tl-main"><b>☾ ${label === 'wake' ? 'Wake up' : 'Bedtime'}</b><span>${label === 'wake' ? `Slept until ${fmt12(p.end)}` : `${H(sleep[d].min / 60)} h of sleep planned`}</span></span></button></div>` : '';
+            sched = `<div class="timeline">${sleepRow(wake, 'wake')}${awake.length ? awake.map(row).join('') : `<div class="empty"><b>Nothing scheduled on ${TB.DAYS[d]}</b>Tap + to block out time.</div>`}${sleepRow(bed, 'bed')}</div>`;
+        } else {
+            sched = `<div class="wk-list">${[0, 1, 2, 3, 4, 5, 6].map(i => {
+                const op = TB.dayOpenTime(acts, i);
+                const t = loadTasks(i).filter(x => !x.done).length;
+                const today = ui.week === TB.weekKey(new Date()) && i === todayIdx;
+                const firsts = all.filter(p => p.day === i && !isSleep(p.a) && !p.cont).sort((p, q) => p.start - q.start).slice(0, 3);
+                return `<button type="button" class="wk-row${i === d ? ' sel' : ''}${today ? ' today' : ''}" data-action="agenda-day" data-day="${i}">
+                    <span class="wk-d"><b>${TB.DAYS_SHORT[i]}</b><span>${dayDate(i).getDate()}</span></span>
+                    <span class="wk-blocks">${firsts.length ? firsts.map(p => `<i style="--c:${cat(p.a.categoryId).color}">${esc(p.a.name)}</i>`).join('') : '<em>Open day</em>'}</span>
+                    <span class="wk-meta"><b>${H(op.free)}h</b> free${sleep[i].min ? ` · ☾ ${H(sleep[i].min / 60)}h` : ''}${t ? ` · ${t} task${t !== 1 ? 's' : ''}` : ''}</span></button>`;
+            }).join('')}</div>`;
+        }
+
+        // Quick stats: ring = share of discretionary time planned; rows = up to three categories with targets.
+        const tc = B.categories.filter(c => (c.target !== null || c.min !== null) && c.id !== 'sleep')
+            .sort((p, q) => (p.type === 'flexible' ? 0 : 1) - (q.type === 'flexible' ? 0 : 1) || (q.hours || 0) - (p.hours || 0)).slice(0, 3);
+        const R = 42, C = 2 * Math.PI * R;
+        const ring = `<svg class="ring" viewBox="0 0 100 100" aria-hidden="true"><defs><linearGradient id="ring-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#A9D3FF"/><stop offset="1" stop-color="#3B82F6"/></linearGradient></defs>
+            <circle cx="50" cy="50" r="${R}" class="ring-bg"/><circle cx="50" cy="50" r="${R}" class="ring-fg" stroke-dasharray="${(C * planned / 100).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 50 50)"/></svg>`;
+        const quick = `<section class="panel rail-panel quick">
+            <div class="panel-hd"><span class="panel-title"><span class="pt-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M6 20v-7M12 20V5M18 20v-10"/></svg></span>Quick Stats</span></div>
+            <div class="quick-body">
+                <div class="ring-wrap">${ring}<b class="ring-v">${planned}%</b><span class="ring-k">Week planned</span></div>
+                <ul class="quick-list">${tc.length ? tc.map(c => {
+                    const goal = c.target !== null ? c.target : c.min;
+                    return `<li><i class="sw" style="background:${c.color}"></i><span class="q-n">${esc(c.name)}</span><span class="num">${H(c.hours)}h / ${H(goal)}h</span></li>`;
+                }).join('') : '<li class="muted">Set targets in Budget &amp; Targets to track them here.</li>'}</ul>
+            </div>
+        </section>`;
+
+        return `<div class="today-grid">
+            ${cards}
+            <section class="panel day-sched">
+                <div class="panel-hd"><span class="panel-title"><span class="pt-ic sun" aria-hidden="true">☀</span>${ui.view === 'day' ? `${dayWord}’s Schedule` : 'This Week at a Glance'}</span>${viewToggleHtml('overview')}</div>
+                ${sched}
+                <button class="btn sm ghost day-sched-go" data-tab-go="schedule">Open full schedule →</button>
+            </section>
+            <div class="today-rail">
+                ${quick}
+                ${dayTasksHtml('Top Priorities')}
+                ${notesHtml()}
+            </div>
+        </div>`;
     }
 
     function unscheduledTotal(B) {
@@ -468,31 +691,50 @@
         return list;
     }
 
-    /** Visible time window and row height so the week fits the screen. */
-    function calendarGeometry(all) {
+    /**
+     * Visible time window and row height so the schedule fits the screen.
+     * With sleep hidden (the default) the grid runs from the first waking block of the shown
+     * day(s) — usually breakfast — to the last one, so a week of 16 waking hours fits on one
+     * screen. Sleep is still recorded; it shows as a ☾ chip and comes back with "Show sleep".
+     */
+    function calendarGeometry(all, days) {
         let start = 0;
-        if (ui.calRange === 'day') {
-            // Start at 06:00, or earlier if a block that isn't an overnight carry-over starts before then.
-            const early = all.filter(p => !p.cont && p.start < DAY_START_HOUR * 60).map(p => p.start);
-            start = Math.floor(Math.min(DAY_START_HOUR * 60, ...early) / 60) * 60;
+        let end = TB.DAY_MIN;
+        if (!ui.showSleep) {
+            const awake = all.filter(p => days.includes(p.day) && !(p.a && isSleep(p.a)));
+            // A late night that runs past midnight shouldn't drag the next day's start back to 00:00.
+            const starts = awake.filter(p => !p.cont).map(p => p.start);
+            const ends = awake.filter(p => !p.cont || p.end > 4 * 60).map(p => p.end);
+            start = starts.length ? Math.floor(Math.min(...starts) / 60) * 60 : DEFAULT_WAKE_HOUR * 60;
+            end = ends.length ? Math.ceil(Math.max(...ends) / 60) * 60 : DEFAULT_BED_HOUR * 60;
+            if (end <= start) end = DEFAULT_BED_HOUR * 60;
+            if (end - start < MIN_AWAKE_HOURS * 60) {
+                end = Math.min(TB.DAY_MIN, start + MIN_AWAKE_HOURS * 60);
+                start = Math.max(0, end - MIN_AWAKE_HOURS * 60);
+            }
         }
-        const end = TB.DAY_MIN;
-        const top = $('.topbar') ? $('.topbar').offsetHeight : 100;
-        document.documentElement.style.setProperty('--topbar-h', top + 'px');
-        // Fill the space under the toolbar when there's room; otherwise fill the screen below
-        // the sticky top bar (one short page scroll brings the whole calendar into view).
-        const belowToolbar = calTop !== null ? window.innerHeight - calTop - 16 : 0;
-        const height = belowToolbar >= 520 ? belowToolbar : Math.max(440, window.innerHeight - top - 32);
-        const headH = 46;
+        // Phones keep a floating nav bar at the bottom; leave room for it.
+        const reserve = window.innerWidth <= 760 ? 104 : 20;
+        const belowToolbar = calTop !== null ? window.innerHeight - calTop - reserve : 0;
+        const height = belowToolbar >= 480 ? belowToolbar : Math.max(440, window.innerHeight - reserve - 24);
+        const headH = 54;
         const px = Math.min(HOUR_MAX_PX, Math.max(HOUR_MIN_PX, (height - headH) / ((end - start) / 60)));
         return { start, end, height, px: Math.floor(px) };
     }
 
-    function blockTier(h) {
+    function blockTier(h, wide) {
+        if (wide) return h < 18 ? 'xs' : h < 46 ? 'sm' : h < 64 ? 'md' : 'lg';   // Day view: full-width cards
         if (h < 18) return 'xs';   // colour sliver only; details in tooltip / screen reader label
         if (h < 34) return 'sm';   // one line: name + start time
         if (h < 58) return 'md';   // name / time · duration
         return 'lg';               // name (up to 2 lines) / time / category
+    }
+
+    function viewToggleHtml(where) {
+        return `<div class="seg-switch" role="group" aria-label="Schedule view">
+            <button type="button" class="${ui.view === 'day' ? 'on' : ''}" data-action="sched-view" data-view="day" data-where="${where}" aria-pressed="${ui.view === 'day'}">Day</button>
+            <button type="button" class="${ui.view === 'week' ? 'on' : ''}" data-action="sched-view" data-view="week" data-where="${where}" aria-pressed="${ui.view === 'week'}">Week</button>
+        </div>`;
     }
 
     function renderSchedule() {
@@ -508,14 +750,17 @@
         const todayKey = TB.weekKey(new Date());
         const isThisWeek = ui.week === todayKey;
         const scheduled = B.categories.reduce((t, c) => t + c.scheduled, 0);
+        const isDay = ui.view === 'day';
+        const days = isDay ? [ui.agendaDay] : [0, 1, 2, 3, 4, 5, 6];
+        const sleep = sleepByDay(plan);
 
-        const geo = calendarGeometry(all.concat(gPieces));
+        const geo = calendarGeometry(all.concat(gPieces), days);
         hourPx = geo.px;
         calRange = { start: geo.start, end: geo.end };
         const firstHour = geo.start / 60;
         const hours = (geo.end - geo.start) / 60;
         const y = m => (m - geo.start) / 60 * hourPx;
-        calDefaultScroll = Math.max(0, y(Math.max(geo.start, 7 * 60)) - 8);
+        calDefaultScroll = ui.showSleep ? Math.max(0, y(Math.max(geo.start, 7 * 60)) - 8) : 0;
 
         const blockHtml = p => {
             if (p.g) return gcalBlockHtml(p, geo, y);
@@ -525,7 +770,7 @@
             const c = cat(p.a.categoryId);
             const top = y(s) + 1;
             const height = Math.max(y(e) - y(s) - 2, 6);
-            const tier = blockTier(height);
+            const tier = blockTier(height, isDay);
             const w = 100 / p.lanes;
             const dur = TB.durationMin(p.a.start, p.a.end) / 60;
             const flex = typeOf(p.a) === 'flexible';
@@ -534,72 +779,90 @@
             const toG = p.a.google && !scenario();
             const tip = `${p.a.name} · ${c.name} · ${flex ? 'flexible' : 'fixed'}\n${TB.DAYS_SHORT[p.a.day]} ${timeRange(p.a)} · ${H(dur)} h${clash ? ' · overlaps another block' : ''}${toG ? ' · sent to Google Calendar' : ''}`;
             const name = `${toG ? '<span class="to-g" aria-hidden="true"></span>' : ''}${clash ? '<span class="warn-ic" aria-hidden="true">⚠</span>' : ''}${carried ? '<span class="cont" aria-hidden="true">↪</span>' : ''}${esc(p.a.name)}`;
-            const body = tier === 'xs' ? ''
-                : tier === 'sm' ? `<span class="bn">${name}</span><span class="bt">${TB.formatTime(p.a.start)}</span>`
-                : `<span class="bn">${name}</span><span class="bt">${timeRange(p.a)} · ${H(dur)}h</span>${tier === 'lg' ? `<span class="bc">${esc(c.name)}</span>` : ''}`;
-            return `<button type="button" class="block t-${tier}${flex ? ' flex' : ''}${clash ? ' clash' : ''}" data-action="edit-act" data-id="${esc(p.a.id)}" data-tip="${esc(tip)}" aria-label="${esc(tip.replace('\n', ', '))}"
-                style="--c:${c.color};top:${top}px;height:${height}px;left:calc(${p.lane * w}% + 2px);width:calc(${w}% - 4px)">${body}</button>`;
+            let body;
+            if (isDay) {
+                // Wide single-day card: name + category on the left, time on the right.
+                body = tier === 'xs' ? ''
+                    : `<span class="bn">${name}</span>${tier === 'sm' ? '' : `<span class="bc">${esc(c.name)} · ${H(dur)} h</span>`}<span class="bt">${range12(p.a.start, p.a.end)}</span>`;
+            } else {
+                body = tier === 'xs' ? ''
+                    : tier === 'sm' ? `<span class="bn">${name}</span><span class="bt">${clockShort(p.a.start, true)}</span>`
+                    : `<span class="bn">${name}</span><span class="bt">${rangeShort(p.a.start, p.a.end)} · ${H(dur)}h</span>${tier === 'lg' ? `<span class="bc">${esc(c.name)}</span>` : ''}`;
+            }
+            return `<button type="button" class="block t-${tier}${flex ? ' flex' : ''}${clash ? ' clash' : ''}${isSleep(p.a) ? ' sleep' : ''}" data-action="edit-act" data-id="${esc(p.a.id)}" data-tip="${esc(tip)}" aria-label="${esc(tip.replace('\n', ', '))}"
+                style="--c:${c.color};top:${top}px;height:${height}px;left:calc(${p.lane * w}% + 3px);width:calc(${w}% - 6px)">${body}</button>`;
         };
 
         const now = new Date();
         const nowMin = now.getHours() * 60 + now.getMinutes();
-        const nowLine = isThisWeek && nowMin >= geo.start
+        const nowLine = isThisWeek && nowMin >= geo.start && nowMin <= geo.end
             ? `<div class="now-line" data-now style="top:${y(nowMin)}px" aria-hidden="true"></div>` : '';
 
         // Open daily tasks per day, shown in the calendar header on wide screens.
         const left = [0, 1, 2, 3, 4, 5, 6].map(i => loadTasks(i).filter(t => !t.done).length);
+        const sleepChip = i => !ui.showSleep && sleep[i].min
+            ? `<span class="slp" role="button" tabindex="0" data-action="edit-act" data-id="${esc(sleep[i].first.id)}" data-tip="${esc(`Sleep · ${TB.DAYS[i]} night\n${timeRange(sleep[i].first)} · ${H(sleep[i].min / 60)} h (hidden from the grid; tap to edit)`)}">☾ ${H(sleep[i].min / 60)}h</span>` : '';
 
-        const calendar = `<div class="calendar" style="--hour:${hourPx}px;--cal-h:${geo.height}px">
+        const headCell = i => {
+            const over = B.byDay[i] > 24;
+            const today = isThisWeek && i === todayIdx;
+            if (isDay) {
+                return `<div class="day-head${today ? ' today' : ''}">
+                    <button type="button" class="dh-nav" data-action="day-step" data-step="-1" aria-label="Previous day">‹</button>
+                    <span class="dh-main"><b>${TB.DAYS[i]} <span class="dnum">${fmtDate(dayDate(i))}</span></b>
+                        <span class="dh${over ? ' over' : ''}">${H(B.byDay[i])} h booked${left[i] ? ` · ${left[i]} task${left[i] !== 1 ? 's' : ''} left` : ''}${gAllDay[i].length ? ` · ${gAllDay[i].map(a => esc(a.title)).join(', ')}` : ''}</span></span>
+                    ${sleepChip(i)}
+                    <button type="button" class="dh-nav" data-action="day-step" data-step="1" aria-label="Next day">›</button>
+                </div>`;
+            }
+            const cls = [today ? 'today' : '', i === ui.agendaDay ? 'selected' : ''].join(' ');
+            return `<div class="${cls}" role="button" tabindex="0" data-action="agenda-day" data-day="${i}" title="Select ${TB.DAYS[i]}"><b>${TB.DAYS_SHORT[i]} <span class="dnum">${dayDate(i).getDate()}</span></b><span class="dh${over ? ' over' : ''}">${H(B.byDay[i])} h${left[i] ? `<i class="dtask" title="${left[i]} task${left[i] !== 1 ? 's' : ''} left">${left[i]}</i>` : ''}${gAllDay[i].length ? `<i class="gday" data-tip="${esc('All day (Google Calendar)\n' + gAllDay[i].map(a => a.title).join('\n'))}" aria-label="${esc(gAllDay[i].length + ' all-day Google Calendar event' + (gAllDay[i].length !== 1 ? 's' : '') + ': ' + gAllDay[i].map(a => a.title).join(', '))}">${gAllDay[i].length}</i>` : ''}</span>${sleepChip(i)}</div>`;
+        };
+
+        const calendar = `<div class="calendar${isDay ? ' is-day' : ''}" style="--hour:${hourPx}px;--cal-h:${geo.height}px;--cols:${days.length}">
             <div class="cal-scroll">
-                <div class="cal-head"><div class="cal-corner"></div>${TB.DAYS_SHORT.map((d, i) => {
-                    const over = B.byDay[i] > 24;
-                    const cls = [isThisWeek && i === todayIdx ? 'today' : '', i === ui.agendaDay ? 'selected' : ''].join(' ');
-                    return `<div class="${cls}" role="button" tabindex="0" data-action="agenda-day" data-day="${i}" title="Show free time for ${TB.DAYS[i]}"><b>${d} <span class="dnum">${dayDate(i).getDate()}</span></b><span class="dh${over ? ' over' : ''}">${H(B.byDay[i])} h${left[i] ? `<i class="dtask" title="${left[i]} task${left[i] !== 1 ? 's' : ''} left">${left[i]}</i>` : ''}${gAllDay[i].length ? `<i class="gday" data-tip="${esc('All day (Google Calendar)\n' + gAllDay[i].map(a => a.title).join('\n'))}" aria-label="${esc(gAllDay[i].length + ' all-day Google Calendar event' + (gAllDay[i].length !== 1 ? 's' : '') + ': ' + gAllDay[i].map(a => a.title).join(', '))}">${gAllDay[i].length}</i>` : ''}</span></div>`;
-                }).join('')}</div>
+                <div class="cal-head"><div class="cal-corner">${ui.showSleep ? '' : '<span title="Sleep is hidden; the grid starts at your first block">☾</span>'}</div>${days.map(headCell).join('')}</div>
                 <div class="cal-body">
-                    <div class="cal-hours" aria-hidden="true">${Array.from({ length: hours }, (_, h) => `<div><span>${String(firstHour + h).padStart(2, '0')}:00</span></div>`).join('')}</div>
-                    ${byDay.map((list, i) => `<div class="cal-day${isThisWeek && i === todayIdx ? ' today' : ''}" data-day="${i}" style="height:${hours * hourPx}px">${list.map(blockHtml).join('')}${isThisWeek && i === todayIdx ? nowLine : ''}</div>`).join('')}
+                    <div class="cal-hours" aria-hidden="true">${Array.from({ length: hours }, (_, h) => `<div><span>${fmt12((firstHour + h) * 60, true)}</span></div>`).join('')}</div>
+                    ${days.map(i => `<div class="cal-day${isThisWeek && i === todayIdx ? ' today' : ''}" data-day="${i}" style="height:${hours * hourPx}px">${byDay[i].map(blockHtml).join('')}${isThisWeek && i === todayIdx ? nowLine : ''}</div>`).join('')}
                 </div>
             </div>
         </div>`;
 
         const dayList = byDay[ui.agendaDay];
         const agenda = `<div class="agenda">
-            <div class="day-pills">${TB.DAYS_SHORT.map((d, i) => `<button class="day-pill${i === ui.agendaDay ? ' active' : ''}${B.byDay[i] > 24 ? ' over' : ''}" data-action="agenda-day" data-day="${i}"><b>${d}</b><span>${H(B.byDay[i])}h</span></button>`).join('')}</div>
+            <div class="day-pills">${TB.DAYS_SHORT.map((d, i) => `<button class="day-pill${i === ui.agendaDay ? ' active' : ''}${B.byDay[i] > 24 ? ' over' : ''}" data-action="agenda-day" data-day="${i}"><b>${d}</b><span>${dayDate(i).getDate()}</span></button>`).join('')}</div>
             <div class="agenda-list">${gAllDay[ui.agendaDay].map(a => gcalAllDayHtml(a)).join('')}${dayList.length ? dayList.slice().sort((p, q) => p.start - q.start || q.end - p.end).map(p => {
                 if (p.g) return gcalAgendaHtml(p);
                 const c = cat(p.a.categoryId);
                 const flex = typeOf(p.a) === 'flexible';
-                return `<button class="agenda-item${clashIds.has(p.a.id) ? ' clash' : ''}" style="--c:${c.color}" data-action="edit-act" data-id="${esc(p.a.id)}">
-                    <span class="t">${p.cont ? '↪ ' : ''}${TB.formatTime(p.start)}–${TB.formatTime(p.end)}</span>
-                    <span style="min-width:0"><span class="n" style="display:block">${clashIds.has(p.a.id) ? '⚠ ' : ''}${esc(p.a.name)}</span><span class="c">${esc(c.name)} · ${flex ? 'flexible' : 'fixed'}</span></span>
+                return `<button class="agenda-item${clashIds.has(p.a.id) ? ' clash' : ''}${isSleep(p.a) ? ' sleep' : ''}" style="--c:${c.color}" data-action="edit-act" data-id="${esc(p.a.id)}">
+                    <span class="t">${p.cont ? '↪ ' : ''}${fmt12(p.start)}</span>
+                    <span style="min-width:0"><span class="n" style="display:block">${clashIds.has(p.a.id) ? '⚠ ' : ''}${esc(p.a.name)}</span><span class="c">${esc(c.name)} · ${range12(p.start, p.end)}</span></span>
                     <span class="h">${H(TB.durationMin(p.a.start, p.a.end) / 60)}h</span></button>`;
-            }).join('') : gAllDay[ui.agendaDay].length ? '' : `<div class="empty"><b>Nothing scheduled on ${TB.DAYS[ui.agendaDay]}</b>Tap “Add activity” to block out time.</div>`}</div>
+            }).join('') : gAllDay[ui.agendaDay].length ? '' : `<div class="empty"><b>Nothing scheduled on ${TB.DAYS[ui.agendaDay]}</b>Tap + to block out time.</div>`}</div>
         </div>`;
 
         const unsched = B.categories.filter(c => c.adjustMin !== 0);
-        const rangeToggle = `<div class="range-toggle" role="group" aria-label="Hours shown">
-            <button type="button" class="${ui.calRange === 'day' ? 'on' : ''}" data-action="cal-range" data-range="day" aria-pressed="${ui.calRange === 'day'}" title="Hide the overnight hours">Day</button>
-            <button type="button" class="${ui.calRange === 'full' ? 'on' : ''}" data-action="cal-range" data-range="full" aria-pressed="${ui.calRange === 'full'}" title="Show midnight to midnight">24 h</button>
-        </div>`;
         $('#view-schedule').innerHTML = `
             <div class="sched-toolbar">
-                <button class="btn primary" data-action="new-act">+ Add activity</button>
-                <span class="hide-sm">${rangeToggle}</span>
+                ${viewToggleHtml('schedule')}
+                <button type="button" class="pill-toggle${ui.showSleep ? ' on' : ''}" data-action="toggle-sleep" aria-pressed="${ui.showSleep}" title="${ui.showSleep ? 'Hide the overnight hours again' : 'Show the full 24 hours, sleep included'}">☾ ${ui.showSleep ? 'Hide sleep' : 'Show sleep'}</button>
                 ${gcalBarHtml()}
                 <span class="spacer"></span>
                 <span class="muted num sched-count">${B.activityCount} blocks · ${H(scheduled)} h scheduled</span>
             </div>
             ${B.problems.length ? `<div class="banner bad">▲ ${esc(B.problems[0])}${B.problems.length > 1 ? ` <button class="btn sm" data-tab-go="overview">See all ${B.problems.length}</button>` : ''}</div>` : ''}
             <div class="sched-layout">
-                <div class="sched-main">${calendar}${agenda}</div>
+                <div class="sched-main view-${ui.view}">${calendar}${agenda}</div>
                 <aside class="sched-rail">
                     ${dayFreeHtml(plan, unsched)}
-                    ${dayTasksHtml()}
+                    ${dayTasksHtml('Tasks')}
+                    ${notesHtml()}
                     <div class="panel rail-panel">
                         <div class="panel-title">Key</div>
-                        <div class="key"><span><i class="k-fixed"></i>Fixed</span><span><i class="k-flex"></i>Flexible</span><span><i class="k-clash"></i>Overlap</span><span><b class="k-sym">↪</b>Continues from earlier</span>${window.GCal && window.GCal.configured ? '<span><i class="k-gcal"></i>Google Calendar (read-only)</span>' : ''}</div>
-                        <p class="help">Click an empty slot to add an activity there. Click a day name to see its free time.</p>
+                        <div class="key"><span><i class="k-fixed"></i>Fixed</span><span><i class="k-flex"></i>Flexible</span><span><i class="k-clash"></i>Overlap</span><span><b class="k-sym">↪</b>Continues from earlier</span><span><b class="k-sym">☾</b>Sleep (hidden)</span>${window.GCal && window.GCal.configured ? '<span><i class="k-gcal"></i>Google Calendar (read-only)</span>' : ''}</div>
+                        <p class="help">Click an empty slot to add an activity there. Click a day name to select it; switch to Day for a closer look.</p>
                     </div>
                     <div class="unsched-note">${unsched.length
                         ? `Also budgeted without a time slot: ${unsched.map(c => `<b>${esc(c.name)} ${signed(c.adjust)} h</b>`).join(' · ')}. <button class="btn sm ghost" data-tab-go="budget">Edit in Budget</button>`
@@ -701,27 +964,27 @@
         const next = (d + 1) % 7;
         return `<section class="dayfree${open.freeMin === 0 ? ' none' : ''}" aria-live="polite">
             <div class="df-top">
-                <button class="btn sm ghost" data-action="agenda-day" data-day="${prev}" aria-label="Previous day">‹ ${TB.DAYS_SHORT[prev]}</button>
+                <button class="btn sm ghost" data-action="day-step" data-step="-1" aria-label="Previous day">‹ ${TB.DAYS_SHORT[prev]}</button>
                 <span class="df-label">Free time · ${TB.DAYS[d]} ${fmtDate(dayDate(d))}</span>
-                <button class="btn sm ghost" data-action="agenda-day" data-day="${next}" aria-label="Next day">${TB.DAYS_SHORT[next]} ›</button>
+                <button class="btn sm ghost" data-action="day-step" data-step="1" aria-label="Next day">${TB.DAYS_SHORT[next]} ›</button>
             </div>
             <div class="df-main"><span class="df-num">${H(open.free)}</span><span class="df-unit">${open.free === 1 ? 'hour' : 'hours'} open</span></div>
             <div class="df-strip" aria-hidden="true">${strip}</div>
-            <div class="df-scale"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
+            <div class="df-scale"><span>12a</span><span>6a</span><span>12p</span><span>6p</span><span>12a</span></div>
             <div class="df-sub">${H(open.booked)} h of ${TB.DAYS[d]} is booked on the calendar${longest ? ` · longest open window <b>${clock(longest.start)}–${clock(longest.end)}</b> (${H(longest.minutes / 60)} h)` : ''}${freeBlocks ? ` · plus ${H(freeBlocks / 60)} h already blocked as Free Time` : ''}.</div>
             ${windows.length ? `<div class="df-windows">${windows.map(w => `<span>${clock(w.start)}–${clock(w.end)} · ${H(w.minutes / 60)}h</span>`).join('')}</div>` : ''}
             ${unsched.some(c => c.adjust > 0) ? '<div class="df-note">Weekly hours budgeted without a time slot aren’t tied to a day, so they aren’t subtracted here.</div>' : ''}
         </section>`;
     }
 
-    /** The selected day's to-do list (tasks.html data), shown beside the calendar on wide screens only. */
-    function dayTasksHtml() {
+    /** The selected day's to-do list (tasks.html data): Top Priorities on the Overview, beside the calendar on Schedule. */
+    function dayTasksHtml(title) {
         const d = ui.agendaDay;
         const tasks = loadTasks(d);
         const left = tasks.filter(t => !t.done).length;
         const status = !tasks.length ? '' : left ? `${left} left` : 'Done ✓';
         return `<section class="panel rail-panel day-tasks" aria-label="Tasks for ${TB.DAYS[d]}">
-            <div class="panel-hd"><span class="panel-title">Tasks · ${TB.DAYS_SHORT[d]} ${fmtDate(dayDate(d))}</span>${status ? `<span class="dt-status${left ? '' : ' done'}">${status}</span>` : ''}</div>
+            <div class="panel-hd"><span class="panel-title"><span class="pt-ic star" aria-hidden="true">★</span>${esc(title)} · ${TB.DAYS_SHORT[d]} ${fmtDate(dayDate(d))}</span>${status ? `<span class="dt-status${left ? '' : ' done'}">${status}</span>` : ''}</div>
             ${tasks.length ? `<ul class="dt-list">${tasks.map((t, i) => `<li class="dt-item${t.done ? ' done' : ''}">
                 <input type="checkbox" class="dt-cb" data-action="toggle-task" data-i="${i}"${t.done ? ' checked' : ''} aria-label="Done: ${esc(t.text)}">
                 <span class="dt-text">${esc(t.text)}</span>
@@ -729,9 +992,19 @@
             </li>`).join('')}</ul>` : `<p class="dt-empty">Nothing on the list for ${TB.DAYS[d]} yet.</p>`}
             <div class="dt-add">
                 <input type="text" id="task-new" data-fk="task-new" placeholder="Add a task for ${TB.DAYS_SHORT[d]}…" autocomplete="off" maxlength="200">
-                <button type="button" class="btn sm" data-action="add-task">Add</button>
+                <button type="button" class="btn sm" data-action="add-task">+ Add</button>
             </div>
             <a class="dt-link" href="tasks.html">Full task list →</a>
+        </section>`;
+    }
+
+    /** Free-form notes for the selected day. Saved as you type; synced like the task lists. */
+    function notesHtml() {
+        const d = ui.agendaDay;
+        const text = loadNote(d);
+        return `<section class="panel rail-panel notes" aria-label="Notes for ${TB.DAYS[d]}">
+            <div class="panel-hd"><span class="panel-title"><span class="pt-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg></span>Notes · ${TB.DAYS_SHORT[d]} ${fmtDate(dayDate(d))}</span><span class="note-state" id="note-state">${text ? 'Saved' : ''}</span></div>
+            <textarea class="note-text" id="note-text" data-fk="note-${d}" data-input="note" rows="4" maxlength="4000" placeholder="Add a note for ${TB.DAYS[d]}…">${esc(text)}</textarea>
         </section>`;
     }
 
@@ -1429,9 +1702,32 @@
     }
 
     const actions = {
-        'week-prev': () => { ui.week = TB.shiftWeek(ui.week, -1); render(); },
-        'week-next': () => { ui.week = TB.shiftWeek(ui.week, 1); render(); },
-        'week-today': () => { ui.week = TB.weekKey(new Date()); render(); },
+        'week-prev': () => { ui.week = TB.shiftWeek(ui.week, -1); ui.miniMonth = null; render(); },
+        'week-next': () => { ui.week = TB.shiftWeek(ui.week, 1); ui.miniMonth = null; render(); },
+        'week-today': () => { ui.week = TB.weekKey(new Date()); ui.agendaDay = todayIdx; ui.miniMonth = null; render(); },
+        'day-step': el => {
+            let d = ui.agendaDay + Number(el.dataset.step);
+            if (d < 0) { ui.week = TB.shiftWeek(ui.week, -1); d = 6; }
+            else if (d > 6) { ui.week = TB.shiftWeek(ui.week, 1); d = 0; }
+            ui.agendaDay = d; ui.miniMonth = null; render();
+        },
+        'pick-date': el => {
+            const [yy, mm, dd] = el.dataset.date.split('-').map(Number);
+            const d = new Date(yy, mm - 1, dd);
+            ui.week = TB.weekKey(d);
+            ui.agendaDay = (d.getDay() + 6) % 7;
+            ui.miniMonth = null;
+            if (ui.tab !== 'overview' && ui.tab !== 'schedule') { ui.tab = 'schedule'; save(); }
+            render();
+        },
+        'mini-month': el => {
+            const sel = dayDate(ui.agendaDay);
+            const m = ui.miniMonth || new Date(sel.getFullYear(), sel.getMonth(), 1);
+            ui.miniMonth = new Date(m.getFullYear(), m.getMonth() + Number(el.dataset.step), 1);
+            renderMiniCal();
+        },
+        'sched-view': el => { ui.view = el.dataset.view === 'day' ? 'day' : 'week'; calResetScroll = true; save(); render(); },
+        'toggle-sleep': () => { ui.showSleep = !ui.showSleep; calResetScroll = true; save(); render(); },
         'goto-week': el => { ui.week = el.dataset.week; ui.plan = 'base'; ui.tab = 'overview'; render(); },
         'copy-week': el => { state.weeks[ui.week] = TB.clone(state.weeks[el.dataset.from]); commit(); toast('Copied. Adjust anything that changes this week.'); },
         'start-empty': () => { state.weeks[ui.week] = TB.emptyPlan(); commit(); },
@@ -1468,7 +1764,7 @@
         },
         'new-act': () => openActivityDialog(null),
         'edit-act': el => { const a = findActivity(el.dataset.id); if (a) openActivityDialog(a); },
-        'agenda-day': el => { ui.agendaDay = Number(el.dataset.day); render(); },
+        'agenda-day': el => { ui.agendaDay = Number(el.dataset.day); ui.miniMonth = null; render(); },
         'gcal-connect': () => { if (window.GCal) window.GCal.connect(); },
         'gcal-setup': () => openGcalDialog(),
         'gcal-refresh': () => { if (window.GCal) window.GCal.refresh(ui.week); },
@@ -1497,7 +1793,6 @@
             saveTasks(ui.agendaDay, tasks);
             render();
         },
-        'cal-range': el => { ui.calRange = el.dataset.range === 'full' ? 'full' : 'day'; calResetScroll = true; save(); render(); },
         'new-cat': () => openCategoryDialog(null),
         'edit-cat': el => openCategoryDialog(cat(el.dataset.id)),
         'wi-add': () => { const f = state.categories.find(c => c.type === 'flexible') || state.categories[0]; ui.whatif.push({ categoryId: f.id, op: 'add', hours: 1 }); render(); },
@@ -1583,6 +1878,11 @@
                     if (s) setCategoryTotal(s.plan, el.dataset.cat, p.value);
                 }
                 commit();
+            } else if (kind === 'note') {
+                // Notes save as you type, without a re-render (keeps the caret where it is).
+                saveNote(ui.agendaDay, el.value);
+                const st = $('#note-state');
+                if (st) st.textContent = el.value.trim() ? 'Saved' : '';
             } else if (kind === 'wi-hours') {
                 ui.whatif[Number(el.dataset.i)].hours = el.value.trim();
                 const n = Number(el.value);
@@ -1602,7 +1902,7 @@
         document.addEventListener('keydown', e => {
             if (e.key === 'Enter' && e.target.id === 'scen-name') actions['create-scenario'](e.target);
             if (e.key === 'Enter' && e.target.id === 'task-new') actions['add-task'](e.target);
-            if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('div[role=button][data-action]')) {
+            if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[role=button][data-action]')) {
                 e.preventDefault();
                 actions[e.target.dataset.action](e.target);
             }
@@ -1648,7 +1948,7 @@
         let resizeTimer = null;
         window.addEventListener('resize', () => {
             clearTimeout(resizeTimer);
-            resizeTimer = setTimeout(() => { if (ui.tab === 'schedule') render(); }, 150);
+            resizeTimer = setTimeout(() => { if (ui.tab === 'schedule') { calTop = null; render(); } }, 150);
         });
         setInterval(() => {
             const line = $('[data-now]');
@@ -1660,7 +1960,7 @@
         // Keep "today" fresh if the tab stays open across midnight/weeks.
         window.addEventListener('storage', ev => {
             if (ev.key === STORE_KEY) { loadState(); render(); }
-            else if (ev.key && ev.key.startsWith('planner-') && ui.tab === 'schedule') render();   // task list edited in another tab
+            else if (ev.key && ev.key.startsWith('planner-') && (ui.tab === 'schedule' || ui.tab === 'overview')) render();   // tasks/notes edited in another tab
         });
     }
 
