@@ -28,7 +28,7 @@ function plannerSummary() {
 
 export const sync = startCloudSync({
   appId: "planner",
-  keys: [STORE_KEY],                 // weekly plan, categories, scenarios, history
+  keys: [STORE_KEY, "gcal:bridge"],  // weekly plan, categories, scenarios, history; Google Calendar bridge URL + key
   prefixes: ["planner-"],            // daily task lists (planner-YYYY-MM-DD)
   // timebudget:ui (open tab, chart series) stays per-device on purpose
   summary: plannerSummary,

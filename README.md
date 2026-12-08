@@ -21,17 +21,25 @@ unallocated    = discretionary − allocated      (negative ⇒ over-allocated)
 
 ## Google Calendar on the schedule
 
-The Schedule tab can show your Google Calendar events as read-only blue, hatched blocks (an agenda row on phones, a count badge in the day header for all-day events). Clicking one opens it in Google Calendar; the planner never changes your calendar, and calendar events don't count toward the 168-hour budget. Times are shown in Central time (`America/Chicago`).
+The Schedule tab can show your Google Calendar events as read-only blue, hatched blocks (an agenda row on phones, a count badge in the day header for all-day events). Clicking one opens that day in Google Calendar. The planner never changes your calendar, and calendar events don't count toward the 168-hour budget. Times are shown in Central time (`America/Chicago`).
 
-It's off until you add a Google OAuth client ID. One-time setup in the [Google Cloud console](https://console.cloud.google.com/), in the same project as the planner's Firebase (`semester-budget`):
+### Connect with the Apps Script bridge (recommended)
 
-1. **APIs & Services → Library**: enable **Google Calendar API**.
-2. **Google Auth Platform → Audience** (OAuth consent screen): if the app is in *Testing*, add your own Google account as a test user.
-3. **Google Auth Platform → Clients** (Credentials): open the Web client (Firebase made one, "auto created by Google Service", or create a new *Web application* client) and add `https://dannyjcl.github.io` under **Authorized JavaScript origins**. Save, and copy its **Client ID**.
-4. Paste that Client ID into `js/gcal-config.js` (`clientId: '…apps.googleusercontent.com'`) and commit. A client ID is public; never put a client secret or API key there.
-5. Open the planner → **Schedule** → **Show Google Calendar**, and allow *View events on all your calendars*. Google may say the app isn't verified; that's expected for your own project.
+A small script in your own Google account (`apps-script/Code.gs`) returns a week of events as JSON. No Google popup, no tokens that expire, works in the iPhone home-screen app.
 
-How access works: Google gives the page a read-only token (`calendar.events.readonly`) that lasts about an hour and is kept only in that browser tab (never in Firestore or the code). After it expires, one tap on **Load Google Calendar** gets a new one without the consent screen. **Disconnect** revokes it. Each device connects on its own.
+1. Go to [script.google.com](https://script.google.com) → **New project**. Delete what's in `Code.gs` and paste in [`apps-script/Code.gs`](apps-script/Code.gs).
+2. Change `KEY` to your own long random text (letters and numbers, 20+ characters). Save.
+3. Optional check: pick `testWeek` in the function menu → **Run** → allow access. The log should list this week's events.
+4. **Deploy → New deployment** → gear icon → **Web app**. *Execute as:* **Me**. *Who has access:* **Anyone**. **Deploy**, authorize, and copy the **Web app URL** (ends in `/exec`).
+5. Planner → **Schedule** → **Connect Google Calendar** → paste the URL and the key → **Connect**.
+
+The URL and key are saved to your account through cloud sync (your owner-only Firestore doc, never the repo), so your other signed-in devices connect too. The last weeks fetched are cached on each device, so events still show offline. Anyone with *both* the URL and the key could read your calendar, so keep the key private. To change it: edit `KEY`, then **Deploy → Manage deployments → ✏️ → New version**, and update it in the planner's Google Calendar settings.
+
+`CALENDARS` in the script picks what's sent: `'selected'` (every calendar ticked in your Google Calendar sidebar, the default), `'primary'`, or a list of calendar IDs.
+
+### Older option: OAuth popup
+
+`js/gcal.js` can also connect through Google's sign-in popup if you put a Web client ID in `js/gcal-config.js` (Calendar API enabled, yourself as a test user, `https://dannyjcl.github.io` as an authorized JavaScript origin). The token lasts about an hour and lives only in that browser tab, and popups are unreliable in the iPhone home-screen app, which is why the bridge is the default. If both are set, the bridge is used.
 
 ## Run it
 
@@ -59,5 +67,6 @@ npm test           # node --test, no dependencies
 | `index.html` | App shell |
 | `js/cloud-sync.js` | Shared Firebase sync module (Google sign-in, live Firestore sync, cross-app reads) |
 | `js/planner-sync.js` | Planner's sync config + weekly summary published for other apps |
-| `js/gcal.js` | Read-only Google Calendar: Google sign-in for calendar access, fetches the week, turns events into schedule blocks in Central time |
+| `js/gcal.js` | Read-only Google Calendar: connects through the Apps Script bridge (or the OAuth popup), fetches the week, caches it, turns events into schedule blocks in Central time |
+| `apps-script/Code.gs` | The Apps Script bridge you deploy in your own Google account |
 | `js/gcal-config.js` | Google Calendar settings (OAuth client ID, calendar, time zone) |

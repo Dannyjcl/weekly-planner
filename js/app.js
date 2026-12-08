@@ -648,18 +648,21 @@
             : `<div class="agenda-item gcal" style="--c:var(--gcal)">${inner}</div>`;
     }
 
-    /** Toolbar control: connect / reload / status. Hidden until a client ID is set in js/gcal-config.js. */
+    /** Toolbar control: connect / reload / status (see js/gcal.js for the two ways to connect). */
     function gcalBarHtml() {
         if (!window.GCal) return '';
         const st = window.GCal.status(ui.week);
         const msg = st.message ? `<span class="gc-msg">${esc(st.message)}</span>` : '';
+        const ago = t => { const m = Math.round((Date.now() - t) / 60000); return m < 60 ? `${Math.max(1, m)} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`; };
         switch (st.state) {
+            case 'setup': return `<span class="gc-bar"><button class="btn sm" data-action="gcal-setup"><i class="gc-dot"></i>Connect Google Calendar</button></span>`;
             case 'connect': return `<span class="gc-bar"><button class="btn sm" data-action="gcal-connect"><i class="gc-dot"></i>Show Google Calendar</button>${msg}</span>`;
             case 'reload': return `<span class="gc-bar"><button class="btn sm" data-action="gcal-connect"><i class="gc-dot"></i>Load Google Calendar</button>${msg}</span>`;
             case 'busy': return `<span class="gc-bar"><span class="gc-chip"><i class="gc-dot"></i>Waiting for Google…</span></span>`;
             case 'loading': return `<span class="gc-bar"><span class="gc-chip"><i class="gc-dot"></i>Loading calendar…</span></span>`;
-            case 'error': return `<span class="gc-bar"><span class="gc-chip err"><i class="gc-dot"></i>${esc(st.message)}</span><button class="btn sm ghost" data-action="gcal-refresh">Retry</button></span>`;
-            case 'ok': return `<span class="gc-bar"><span class="gc-chip"><i class="gc-dot"></i>Google Calendar · ${st.count} event${st.count !== 1 ? 's' : ''}</span><button class="btn sm ghost" data-action="gcal-refresh" title="Reload events" aria-label="Reload Google Calendar events">↻</button><button class="btn sm ghost" data-action="gcal-disconnect" title="Stop showing Google Calendar on this device">Disconnect</button></span>`;
+            case 'error': return `<span class="gc-bar"><span class="gc-chip err"><i class="gc-dot"></i>${esc(st.message)}</span><button class="btn sm ghost" data-action="gcal-refresh">Retry</button>${st.mode === 'bridge' ? '<button class="btn sm ghost" data-action="gcal-setup">Settings</button>' : ''}</span>`;
+            case 'ok': if (st.mode === 'bridge') return `<span class="gc-bar"><span class="gc-chip${st.offline ? ' off' : ''}" ${st.offline ? `title="Couldn’t reach Google; showing the copy saved ${ago(st.offline)}"` : ''}><i class="gc-dot"></i>Google Calendar · ${st.count} event${st.count !== 1 ? 's' : ''}${st.offline ? ` · offline, saved ${ago(st.offline)}` : ''}</span><button class="btn sm ghost" data-action="gcal-refresh" title="Reload events" aria-label="Reload Google Calendar events">↻</button><button class="btn sm ghost" data-action="gcal-setup" title="Google Calendar connection">Settings</button></span>`;
+                return `<span class="gc-bar"><span class="gc-chip"><i class="gc-dot"></i>Google Calendar · ${st.count} event${st.count !== 1 ? 's' : ''}</span><button class="btn sm ghost" data-action="gcal-refresh" title="Reload events" aria-label="Reload Google Calendar events">↻</button><button class="btn sm ghost" data-action="gcal-disconnect" title="Stop showing Google Calendar on this device">Disconnect</button></span>`;
             default: return '';
         }
     }
@@ -1309,6 +1312,53 @@
         if (!existing) form.name.focus();
     }
 
+    /* ── Google Calendar connection dialog (Apps Script bridge) ── */
+
+    function openGcalDialog() {
+        if (!window.GCal) return;
+        const current = window.GCal.bridge();
+        const dlg = $('#dlg');
+        dlg.innerHTML = `<form method="dialog" id="gcal-form" novalidate>
+            <div class="dlg-hd"><h2>Google Calendar</h2><button type="button" class="btn ghost icon" data-close aria-label="Close">✕</button></div>
+            <div class="dlg-body">
+                <p class="help">Shows your Google Calendar events on the schedule, read only. Paste the <b>Web app URL</b> and the <b>key</b> from your TimeBudget Apps Script (setup steps are in <a href="https://github.com/Dannyjcl/weekly-planner/blob/main/apps-script/Code.gs" target="_blank" rel="noopener noreferrer">apps-script/Code.gs</a>). It’s saved to your account, so your other devices connect too.</p>
+                <label class="field"><span>Web app URL</span><input class="input" name="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://script.google.com/macros/s/…/exec" value="${esc(current ? current.url : '')}"></label>
+                <label class="field"><span>Key</span><input class="input" name="key" type="password" autocomplete="off" spellcheck="false" placeholder="${current ? 'Saved. Paste again only to change it' : 'The KEY you set in the script'}"></label>
+                <p class="gc-msg" id="gcal-err" role="alert"></p>
+            </div>
+            <div class="dlg-ft">
+                ${current ? '<button type="button" class="btn ghost" data-dlg="gcal-off">Disconnect</button>' : ''}
+                <span class="spacer"></span>
+                <button type="button" class="btn ghost" data-close>Cancel</button>
+                <button type="submit" class="btn primary">${current ? 'Save' : 'Connect'}</button>
+            </div>
+        </form>`;
+        const form = $('#gcal-form');
+        const err = $('#gcal-err');
+        form.addEventListener('submit', async e => {
+            e.preventDefault();
+            const btn = form.querySelector('[type=submit]');
+            const key = form.key.value.trim() || (current ? null : '');
+            if (current && key === null && form.url.value.trim() === current.url) { closeDialog(); return; }
+            if (key === null) { err.textContent = 'Paste the key too when you change the URL.'; return; }
+            btn.disabled = true; btn.textContent = 'Checking…'; err.textContent = '';
+            const msg = await window.GCal.setBridge(form.url.value, key);
+            btn.disabled = false; btn.textContent = current ? 'Save' : 'Connect';
+            if (msg) { err.textContent = msg; return; }
+            closeDialog();
+            toast('Google Calendar connected.');
+        });
+        const off = form.querySelector('[data-dlg="gcal-off"]');
+        if (off) off.addEventListener('click', () => {
+            if (!confirm('Stop showing Google Calendar on all your devices?\n\nYour calendar isn’t changed, and you can paste the URL and key again any time.')) return;
+            window.GCal.clearBridge();
+            closeDialog();
+            toast('Google Calendar disconnected.');
+        });
+        showDialog();
+        (current ? form.key : form.url).focus();
+    }
+
     /* ── Dialog, tooltip, toast ────────────────────────────── */
 
     function showDialog() {
@@ -1398,6 +1448,7 @@
         'edit-act': el => { const a = findActivity(el.dataset.id); if (a) openActivityDialog(a); },
         'agenda-day': el => { ui.agendaDay = Number(el.dataset.day); render(); },
         'gcal-connect': () => { if (window.GCal) window.GCal.connect(); },
+        'gcal-setup': () => openGcalDialog(),
         'gcal-refresh': () => { if (window.GCal) window.GCal.refresh(ui.week); },
         'gcal-disconnect': () => { if (window.GCal) window.GCal.disconnect(); },
         'add-task': () => {

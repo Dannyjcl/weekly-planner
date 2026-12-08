@@ -497,6 +497,10 @@ main { max-width: 1440px; margin: 0 auto; padding: var(--sp-4) 24px 64px; }
 .gc-bar { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
 .gc-chip { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-xs); color: var(--text-2); }
 .gc-chip.err { color: var(--bad); }
+.gc-chip.off { color: var(--warn); }
+#gcal-form .help a { color: var(--gcal); }
+#gcal-form .gc-msg:empty { display: none; }
+#gcal-form .gc-msg { color: var(--bad); }
 .gc-msg { font-size: var(--fs-xs); color: var(--muted); }
 .gc-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--gcal); margin-right: 6px; vertical-align: 0; }
 .gc-chip .gc-dot { margin-right: 0; }
