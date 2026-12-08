@@ -319,3 +319,15 @@ test('dayOpenTime: demo week free time per day', () => {
     const byDay = TB.computeBudget(plan, cats).byDay;
     free.forEach((f, d) => assert.equal(f, 24 - byDay[d]));   // no overlaps in demo
 });
+
+test('"Send to Google Calendar" flag survives sanitizing; it is only stored when on', () => {
+    const cats = TB.defaultCategories ? TB.defaultCategories() : TB.sanitizeState({}).categories;
+    const c = cats[0].id;
+    const st = TB.sanitizeState({ categories: cats, weeks: { '2026-11-16': { activities: [
+        { id: 'a1', name: 'Study', categoryId: c, day: 0, start: 540, end: 600, google: true },
+        { id: 'a2', name: 'Sleep', categoryId: c, day: 0, start: 1380, end: 420, google: 'yes' },
+    ] } } });
+    const acts = st.weeks['2026-11-16'].activities;
+    assert.equal(acts.find(a => a.id === 'a1').google, true);
+    assert.equal('google' in acts.find(a => a.id === 'a2'), false);
+});

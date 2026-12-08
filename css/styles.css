@@ -756,3 +756,16 @@ footer.foot .spacer { flex: 1; }
         scroll-behavior: auto !important;
     }
 }
+
+/* Phase 2: blocks sent to Google Calendar */
+.block .to-g {
+    display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; vertical-align: 1px;
+    background: var(--gcal); box-shadow: 0 0 0 2px color-mix(in srgb, var(--gcal) 25%, transparent);
+}
+.block.t-xs .to-g { display: none; }
+.check-row { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.check-row input { width: 18px; height: 18px; margin-top: 1px; accent-color: var(--gcal); flex: none; }
+.check-row span { display: flex; flex-direction: column; gap: 2px; font-size: 14px; }
+.check-row small { color: var(--muted); font-size: 12px; }
+.gc-chip.push { color: var(--muted); }
+.gc-chip.push.err { color: var(--bad); max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
