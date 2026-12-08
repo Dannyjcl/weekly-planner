@@ -297,7 +297,8 @@
         renderHeader();
         renderBanner();
         document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === ui.tab));
-        document.documentElement.dataset.tab = ui.tab;   // Schedule on laptops/monitors: fixed-height, the page itself doesn't scroll
+        // Schedule on laptops/monitors locks the page height (css). Must not be data-tab: that marks the tab buttons.
+        document.documentElement.dataset.page = ui.tab;
         document.querySelectorAll('.view').forEach(v => {
             const on = v.id === 'view-' + ui.tab;
             v.classList.toggle('active', on);
@@ -1840,7 +1841,7 @@
 
     function bind() {
         document.addEventListener('click', e => {
-            const tab = e.target.closest('[data-tab]');
+            const tab = e.target.closest('button[data-tab]');
             if (tab) { ui.tab = tab.dataset.tab; save(); render(); window.scrollTo(0, 0); return; }
             const go = e.target.closest('[data-tab-go]');
             if (go) { ui.tab = go.dataset.tabGo; save(); render(); window.scrollTo(0, 0); return; }
