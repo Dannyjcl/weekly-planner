@@ -9,7 +9,8 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="css/styles.css">
+    <!-- ?v= forces browsers to fetch fresh files after a release; bump it whenever css/js change -->
+    <link rel="stylesheet" href="css/styles.css?v=20261208">
 </head>
 <body>
 
@@ -17,17 +18,17 @@
     <aside class="sidebar">
         <div class="side-brand">
             <div class="app-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="16" rx="3"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4M9 15l2 2 4-4"/></svg>
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="16" rx="3"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4M9 15l2 2 4-4"/></svg>
             </div>
             <div class="brand-text"><b>TimeBudget</b><span>168 h / week</span></div>
         </div>
         <nav class="tabs" role="tablist" aria-label="Sections">
-            <button class="tab" data-tab="overview" title="Overview"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="3"/><path d="M3 9h18M8 2.5v3M16 2.5v3"/><path d="M7.5 13h2M11 13h2M14.5 13h2M7.5 16.5h2M11 16.5h2"/></svg><span class="tab-long">Overview</span><span class="tab-short">Overview</span></button>
-            <button class="tab" data-tab="schedule" title="Schedule"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="3"/><path d="M3 9h18M8 2.5v3M16 2.5v3M8 14h8"/></svg><span class="tab-long">Schedule</span><span class="tab-short">Schedule</span></button>
-            <button class="tab" data-tab="budget" title="Budget &amp; Targets"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 6H4.5a2.5 2.5 0 0 0 2.6 3.6M17 6h2.5a2.5 2.5 0 0 1-2.6 3.6"/></svg><span class="tab-long">Budget &amp; Targets</span><span class="tab-short">Budget</span></button>
-            <button class="tab" data-tab="scenarios" title="Scenarios"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg><span class="tab-long">Scenarios</span><span class="tab-short">Scenarios</span></button>
-            <button class="tab" data-tab="whatif" title="What-If"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.3a2.5 2.5 0 0 1 4.8.9c0 1.7-2.4 2.2-2.4 3.6M12 17.2h.01"/></svg><span class="tab-long">What-If</span><span class="tab-short">What-If</span></button>
-            <button class="tab" data-tab="history" title="History"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1M3.5 4v4h4"/><path d="M12 7.5V12l3 2"/></svg><span class="tab-long">History</span><span class="tab-short">History</span></button>
+            <button class="tab" data-tab="overview" title="Overview"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="3"/><path d="M3 9h18M8 2.5v3M16 2.5v3"/><path d="M7.5 13h2M11 13h2M14.5 13h2M7.5 16.5h2M11 16.5h2"/></svg><span class="tab-long">Overview</span><span class="tab-short">Overview</span></button>
+            <button class="tab" data-tab="schedule" title="Schedule"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="3"/><path d="M3 9h18M8 2.5v3M16 2.5v3M8 14h8"/></svg><span class="tab-long">Schedule</span><span class="tab-short">Schedule</span></button>
+            <button class="tab" data-tab="budget" title="Budget &amp; Targets"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 6H4.5a2.5 2.5 0 0 0 2.6 3.6M17 6h2.5a2.5 2.5 0 0 1-2.6 3.6"/></svg><span class="tab-long">Budget &amp; Targets</span><span class="tab-short">Budget</span></button>
+            <button class="tab" data-tab="scenarios" title="Scenarios"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg><span class="tab-long">Scenarios</span><span class="tab-short">Scenarios</span></button>
+            <button class="tab" data-tab="whatif" title="What-If"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.3a2.5 2.5 0 0 1 4.8.9c0 1.7-2.4 2.2-2.4 3.6M12 17.2h.01"/></svg><span class="tab-long">What-If</span><span class="tab-short">What-If</span></button>
+            <button class="tab" data-tab="history" title="History"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1M3.5 4v4h4"/><path d="M12 7.5V12l3 2"/></svg><span class="tab-long">History</span><span class="tab-short">History</span></button>
         </nav>
         <div class="mini-cal" id="mini-cal" aria-label="Pick a day"></div>
         <div class="side-foot">
@@ -54,7 +55,7 @@
             <div class="hd-actions">
                 <select class="plan-select" id="plan-select" aria-label="Plan: base week or scenario"></select>
                 <button class="add-btn" data-action="new-act" aria-label="Add activity" title="Add activity">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
                 </button>
             </div>
         </header>
@@ -85,12 +86,12 @@
 <dialog id="dlg"></dialog>
 <div class="tooltip hidden" id="tooltip" role="tooltip"></div>
 
-<script src="js/engine.js"></script>
-<script src="js/gcal-config.js"></script>
-<script src="js/gcal.js"></script>
-<script src="js/app.js"></script>
+<script src="js/engine.js?v=20261208"></script>
+<script src="js/gcal-config.js?v=20261208"></script>
+<script src="js/gcal.js?v=20261208"></script>
+<script src="js/app.js?v=20261208"></script>
 <script type="module">
-    import { sync } from "./js/planner-sync.js";
+    import { sync } from "./js/planner-sync.js?v=20261208";
 
     // Pull this month's numbers from the budget app
     const money = n => (n < 0 ? "-" : "") + "$" + Math.abs(n).toFixed(0).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
